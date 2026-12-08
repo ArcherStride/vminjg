@@ -1,0 +1,145 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.node.app.service.consensus.impl.handlers;
+
+import static com.hedera.hapi.node.base.ResponseCodeEnum.INVALID_TOPIC_ID;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.OK;
+import static com.hedera.hapi.node.base.ResponseType.ANSWER_ONLY;
+import static com.hedera.hapi.node.base.ResponseType.ANSWER_STATE_PROOF;
+import static com.hedera.hapi.node.base.ResponseType.COST_ANSWER;
+import static com.hedera.node.app.hapi.utils.keys.KeyUtils.isEmpty;
+import static com.hedera.node.app.spi.validation.Validations.mustExist;
+import static java.util.Objects.requireNonNull;
+
+import com.hedera.hapi.node.base.Duration;
+import com.hedera.hapi.node.base.HederaFunctionality;
+import com.hedera.hapi.node.base.QueryHeader;
+import com.hedera.hapi.node.base.ResponseHeader;
+import com.hedera.hapi.node.base.ResponseType;
+import com.hedera.hapi.node.base.Timestamp;
+import com.hedera.hapi.node.base.TopicID;
+import com.hedera.hapi.node.consensus.ConsensusGetTopicInfoQuery;
+import com.hedera.hapi.node.consensus.ConsensusGetTopicInfoResponse;
+import com.hedera.hapi.node.consensus.ConsensusTopicInfo;
+import com.hedera.hapi.node.transaction.Query;
+import com.hedera.hapi.node.transaction.Response;
+import com.hedera.node.app.service.consensus.ReadableTopicStore;
+import com.hedera.node.app.spi.workflows.PaidQueryHandler;
+import com.hedera.node.app.spi.workflows.PreCheckException;
+import com.hedera.node.app.spi.workflows.QueryContext;
+import com.hedera.pbj.runtime.io.buffer.Bytes;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import java.util.Optional;
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+/**
+ * This class contains all workflow-related functionality regarding {@link HederaFunctionality#CONSENSUS_GET_TOPIC_INFO}.
+ */
+@Singleton
+public class ConsensusGetTopicInfoHandler extends PaidQueryHandler {
+    /**
+     * Default constructor for injection.
+     */
+    @Inject
+    public ConsensusGetTopicInfoHandler() {
+        // Dagger 2
+    }
+
+    @Override
+    public QueryHeader extractHeader(@NonNull final Query query) {
+        requireNonNull(query);
+        return query.consensusGetTopicInfoOrThrow().header();
+    }
+
+    @Override
+    public Response createEmptyResponse(@NonNull final ResponseHeader header) {
+        requireNonNull(header);
+        final var response = ConsensusGetTopicInfoResponse.newBuilder().header(header);
+        return Response.newBuilder().consensusGetTopicInfo(response).build();
+    }
+
+    @Override
+    public boolean requiresNodePayment(@NonNull ResponseType responseType) {
+        return responseType == ANSWER_ONLY || responseType == ANSWER_STATE_PROOF;
+    }
+
+    @Override
+    public boolean needsAnswerOnlyCost(@NonNull ResponseType responseType) {
+        return COST_ANSWER == responseType;
+    }
+
+    @Override
+    public void validate(@NonNull final QueryContext context) throws PreCheckException {
+        requireNonNull(context);
+        final var query = context.query();
+        final var topicStore = context.createStore(ReadableTopicStore.class);
+        final ConsensusGetTopicInfoQuery op = query.consensusGetTopicInfoOrThrow();
+        if (op.hasTopicID()) {
+            // The topic must exist
+            final var topic = topicStore.getTopic(op.topicIDOrElse(TopicID.DEFAULT));
+            mustExist(topic, INVALID_TOPIC_ID);
+            if (topic.deleted()) {
+                throw new PreCheckException(INVALID_TOPIC_ID);
+            }
+        } else {
+            throw new PreCheckException(INVALID_TOPIC_ID);
+        }
+    }
+
+    @Override
+    public Response findResponse(@NonNull final QueryContext context, @NonNull final ResponseHeader header) {
+        requireNonNull(context);
+        requireNonNull(header);
+        final var query = context.query();
+        final var topicStore = context.createStore(ReadableTopicStore.class);
+        final var op = query.consensusGetTopicInfoOrThrow();
+        final var response = ConsensusGetTopicInfoResponse.newBuilder();
+        final var topic = op.topicIDOrElse(TopicID.DEFAULT);
+        response.topicID(topic);
+
+        final var responseType = op.headerOrElse(QueryHeader.DEFAULT).responseType();
+        response.header(header);
+        if (header.nodeTransactionPrecheckCode() == OK && responseType != COST_ANSWER) {
+            final var optionalInfo = infoForTopic(topic, topicStore, context.ledgerId());
+            optionalInfo.ifPresent(response::topicInfo);
+        }
+
+        return Response.newBuilder().consensusGetTopicInfo(response).build();
+    }
+
+    /**
+     * Provides information about a topic.
+     *
+     * @param topicID the topic to get information about
+     * @param topicStore the topic store
+     * @param ledgerId the ledger id to surface in the query response
+     * @return the information about the topic
+     */
+    private Optional<ConsensusTopicInfo> infoForTopic(
+            @NonNull final TopicID topicID,
+            @NonNull final ReadableTopicStore topicStore,
+            @NonNull final Bytes ledgerId) {
+        final var meta = topicStore.getTopic(topicID);
+        if (meta == null) {
+            return Optional.empty();
+        } else {
+            final var info = ConsensusTopicInfo.newBuilder();
+            info.memo(meta.memo());
+            info.runningHash(meta.runningHash());
+            info.sequenceNumber(meta.sequenceNumber());
+            info.expirationTime(
+                    Timestamp.newBuilder().seconds(meta.expirationSecond()).build());
+            if (!isEmpty(meta.adminKey())) info.adminKey(meta.adminKey());
+            if (!isEmpty(meta.submitKey())) info.submitKey(meta.submitKey());
+            info.autoRenewPeriod(Duration.newBuilder().seconds(meta.autoRenewPeriod()));
+            if (meta.hasAutoRenewAccountId()) info.autoRenewAccount(meta.autoRenewAccountId());
+            if (meta.hasFeeScheduleKey()) info.feeScheduleKey(meta.feeScheduleKey());
+            if (!meta.feeExemptKeyList().isEmpty()) info.feeExemptKeyList(meta.feeExemptKeyList());
+            if (!meta.customFees().isEmpty()) info.customFees(meta.customFees());
+
+            info.ledgerId(ledgerId);
+            return Optional.of(info.build());
+        }
+    }
+}

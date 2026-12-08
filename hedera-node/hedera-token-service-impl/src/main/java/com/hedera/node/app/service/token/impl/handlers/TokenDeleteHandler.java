@@ -1,0 +1,108 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.node.app.service.token.impl.handlers;
+
+import static com.hedera.hapi.node.base.ResponseCodeEnum.INVALID_TOKEN_ID;
+import static com.hedera.node.app.hapi.utils.keys.KeyUtils.isEmpty;
+import static com.hedera.node.app.spi.workflows.HandleException.validateTrue;
+import static com.hedera.node.app.spi.workflows.PreCheckException.validateTruePreCheck;
+import static java.util.Objects.requireNonNull;
+
+import com.hedera.hapi.node.base.HederaFunctionality;
+import com.hedera.hapi.node.base.ResponseCodeEnum;
+import com.hedera.hapi.node.base.TokenID;
+import com.hedera.hapi.node.state.token.Token;
+import com.hedera.node.app.service.token.ReadableTokenStore;
+import com.hedera.node.app.service.token.impl.WritableAccountStore;
+import com.hedera.node.app.service.token.impl.WritableTokenStore;
+import com.hedera.node.app.service.token.impl.util.TokenHandlerHelper;
+import com.hedera.node.app.service.token.records.TokenBaseStreamBuilder;
+import com.hedera.node.app.spi.workflows.HandleContext;
+import com.hedera.node.app.spi.workflows.HandleException;
+import com.hedera.node.app.spi.workflows.PreCheckException;
+import com.hedera.node.app.spi.workflows.PreHandleContext;
+import com.hedera.node.app.spi.workflows.PureChecksContext;
+import com.hedera.node.app.spi.workflows.TransactionHandler;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+/**
+ * This class contains all workflow-related functionality regarding {@link
+ * HederaFunctionality#TOKEN_DELETE}.
+ */
+@Singleton
+public class TokenDeleteHandler implements TransactionHandler {
+    /**
+     * Default constructor for injection.
+     */
+    @Inject
+    public TokenDeleteHandler() {
+        // exists for injection
+    }
+
+    @Override
+    public void preHandle(@NonNull final PreHandleContext context) throws PreCheckException {
+        requireNonNull(context);
+        final var op = context.body().tokenDeletionOrThrow();
+        final var tokenId = op.tokenOrElse(TokenID.DEFAULT);
+        final var tokenStore = context.createStore(ReadableTokenStore.class);
+        final var tokenMetadata = tokenStore.getTokenMeta(tokenId);
+        if (tokenMetadata == null) throw new PreCheckException(INVALID_TOKEN_ID);
+        // we will fail in handle() if token has no admin key (no need to fail here)
+        if (tokenMetadata.hasAdminKey()) {
+            context.requireKey(tokenMetadata.adminKey());
+        }
+    }
+
+    @Override
+    public void pureChecks(@NonNull final PureChecksContext context) throws PreCheckException {
+        requireNonNull(context);
+        final var txn = context.body();
+        final var op = txn.tokenDeletionOrThrow();
+
+        validateTruePreCheck(op.hasToken(), INVALID_TOKEN_ID);
+    }
+
+    @Override
+    public void handle(@NonNull final HandleContext context) throws HandleException {
+        final var storeFactory = context.storeFactory();
+        final var tokenStore = storeFactory.writableStore(WritableTokenStore.class);
+        final var accountStore = storeFactory.writableStore(WritableAccountStore.class);
+        final var txn = context.body();
+        final var op = txn.tokenDeletionOrThrow();
+        final var tokenId = op.tokenOrThrow();
+        final var token = validateSemantics(tokenId, tokenStore);
+
+        // Update the token to be deleted
+        final var updatedToken = token.copyBuilder().deleted(true).build();
+        tokenStore.put(updatedToken);
+
+        // Update the token treasury account's treasury titles count
+        final var account = accountStore.get(token.treasuryAccountId());
+        final var updatedAccount = account.copyBuilder()
+                .numberTreasuryTitles(account.numberTreasuryTitles() - 1)
+                .build();
+        accountStore.put(updatedAccount);
+
+        final var tokenBaseStreamBuilder = context.savepointStack().getBaseBuilder(TokenBaseStreamBuilder.class);
+        tokenBaseStreamBuilder.tokenType(updatedToken.tokenType());
+    }
+
+    /**
+     * Validates the semantics of the token to be deleted.
+     * @param tokenId the token to be deleted
+     * @param tokenStore the token store
+     * @return the token to be deleted
+     */
+    @NonNull
+    public Token validateSemantics(@NonNull final TokenID tokenId, @NonNull final ReadableTokenStore tokenStore) {
+        final var token = TokenHandlerHelper.getIfUsable(tokenId, tokenStore);
+
+        // An empty key list admin key (the HIP-540 removal sentinel) means the token is effectively
+        // immutable; deletion must be rejected rather than treated as needing no admin signature.
+        validateTrue(!isEmpty(token.adminKey()), ResponseCodeEnum.TOKEN_IS_IMMUTABLE);
+
+        return token;
+    }
+}

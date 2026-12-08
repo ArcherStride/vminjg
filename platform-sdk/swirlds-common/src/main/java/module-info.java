@@ -1,0 +1,24 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+module com.swirlds.common {
+    /* Exported packages. This list should remain alphabetized. */
+    exports com.swirlds.common.notification;
+    exports com.swirlds.common.platform;
+    exports com.swirlds.common.startup;
+    exports com.swirlds.common.utility;
+
+    opens com.swirlds.common.utility to
+            com.fasterxml.jackson.databind;
+
+    requires transitive com.swirlds.config.api;
+    requires transitive org.hiero.base.concurrent;
+    requires transitive org.hiero.base.utility;
+    requires transitive org.hiero.consensus.main.model;
+    requires transitive org.hiero.consensus.model;
+    requires com.swirlds.logging;
+    requires jdk.httpserver;
+    requires jdk.management;
+    requires org.apache.logging.log4j.core;
+    requires org.apache.logging.log4j;
+    requires static transitive com.github.spotbugs.annotations;
+}

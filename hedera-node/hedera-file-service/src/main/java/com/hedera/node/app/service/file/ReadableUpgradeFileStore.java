@@ -1,0 +1,33 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.node.app.service.file;
+
+import com.hedera.hapi.node.base.FileID;
+import com.hedera.hapi.node.state.file.File;
+import com.hedera.pbj.runtime.io.buffer.Bytes;
+import edu.umd.cs.findbugs.annotations.Nullable;
+import java.io.IOException;
+
+/**
+ * Provides read-only methods for interacting with the underlying data storage mechanisms for
+ * working with Upgrade Files.
+ *
+ * <p>This class is not exported from the module. It is an internal implementation detail.
+ */
+public interface ReadableUpgradeFileStore {
+
+    /**
+     * Retrieves but does not remove the element at the head of the queue, or returns null if the queue is empty.
+     *
+     * @return The element at the head of the queue, or null if the queue is empty
+     */
+    @Nullable
+    File peek(FileID fileID);
+
+    /**
+     * Gets the full contents of the file from state.
+     * @return The full contents of the file
+     * @throws IOException if the file cannot be read
+     */
+    Bytes getFull(FileID fileID) throws IOException;
+}

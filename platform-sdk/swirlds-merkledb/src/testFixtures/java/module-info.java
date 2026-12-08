@@ -1,0 +1,23 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+module com.swirlds.merkledb.test.fixtures {
+    exports com.swirlds.merkledb.test.fixtures.files;
+    exports com.swirlds.merkledb.test.fixtures;
+
+    opens com.swirlds.merkledb.test.fixtures to
+            org.junit.platform.commons;
+
+    requires transitive com.hedera.pbj.runtime;
+    requires transitive com.swirlds.config.api;
+    requires transitive com.swirlds.metrics.api;
+    requires transitive com.swirlds.virtualmap;
+    requires transitive org.hiero.base.crypto;
+    requires com.swirlds.base;
+    requires com.swirlds.merkledb;
+    requires org.hiero.base.utility.test.fixtures;
+    requires org.hiero.consensus.main.model;
+    requires org.hiero.consensus.metrics;
+    requires java.management;
+    requires org.junit.jupiter.api;
+    requires org.mockito;
+}

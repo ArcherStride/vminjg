@@ -1,0 +1,201 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.swirlds.state.test.fixtures.merkle;
+
+import static com.swirlds.state.lifecycle.StateMetadata.computeLabel;
+import static com.swirlds.state.merkle.StateUtils.getStateKeyForKv;
+import static com.swirlds.state.merkle.StateUtils.getStateKeyForSingleton;
+import static com.swirlds.state.merkle.StateUtils.getStateValueForKv;
+import static com.swirlds.state.merkle.StateUtils.getStateValueForSingleton;
+
+import com.hedera.hapi.node.base.SemanticVersion;
+import com.hedera.hapi.node.state.primitives.ProtoBytes;
+import com.hedera.pbj.runtime.Codec;
+import com.hedera.pbj.runtime.io.buffer.Bytes;
+import com.swirlds.config.api.Configuration;
+import com.swirlds.config.api.ConfigurationBuilder;
+import com.swirlds.merkledb.MerkleDbDataSourceBuilder;
+import com.swirlds.merkledb.config.MerkleDbConfig;
+import com.swirlds.merkledb.test.fixtures.MerkleDbTestUtils;
+import com.swirlds.state.lifecycle.StateDefinition;
+import com.swirlds.state.lifecycle.StateMetadata;
+import com.swirlds.state.merkle.StateUtils;
+import com.swirlds.state.merkle.StateValue;
+import com.swirlds.state.merkle.StateValue.StateValueCodec;
+import com.swirlds.state.test.fixtures.StateTestBase;
+import com.swirlds.state.test.fixtures.TestArgumentUtils;
+import com.swirlds.virtualmap.VirtualMap;
+import com.swirlds.virtualmap.config.VirtualMapConfig;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
+import org.hiero.base.constructable.ConstructableRegistry;
+import org.hiero.base.constructable.ConstructableRegistryException;
+import org.hiero.base.crypto.config.CryptoConfig;
+import org.hiero.base.file.FileSystemManager;
+import org.hiero.base.utility.test.fixtures.file.TestFileSystemManager;
+import org.hiero.consensus.constructable.ConstructableRegistration;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.provider.Arguments;
+
+/**
+ * This base class provides helpful methods and defaults for simplifying the other merkle related
+ * tests in this and sub packages. It is highly recommended to extend from this class.
+ *
+ * <h1>Services</h1>
+ *
+ * <p>This class introduces two real services, and one bad service. The real services are called
+ * (quite unhelpfully) {@link #FIRST_SERVICE} and {@link #SECOND_SERVICE}. There is also an {@link
+ * #UNKNOWN_SERVICE} which is useful for tests where we are trying to look up a service that should
+ * not exist.
+ *
+ * <p>Each service has a number of associated states, based on those defined in {@link
+ * StateTestBase}. The {@link #FIRST_SERVICE} has a "fruit" state, while the {@link
+ * #SECOND_SERVICE} has space and country themed states. Most of these are simple String
+ * types for the key and value, but the space themed state uses Long as the key type.
+ *
+ * <p>This class defines all the {@link Codec}s required to represent each of these. It does not
+ * create a {@link VirtualMap} automatically, but does provide APIs to make it easy to create them.
+ */
+public class MerkleTestBase extends StateTestBase {
+
+    protected final Configuration CONFIGURATION = ConfigurationBuilder.create()
+            .withConfigDataType(VirtualMapConfig.class)
+            .withConfigDataType(MerkleDbConfig.class)
+            .withConfigDataType(CryptoConfig.class)
+            .build();
+
+    @TempDir
+    Path fileSystemManagerTempDir;
+
+    protected FileSystemManager FILE_SYSTEM_MANAGER;
+
+    @BeforeEach
+    void setupFileSystemManager() {
+        FILE_SYSTEM_MANAGER = new TestFileSystemManager(fileSystemManagerTempDir);
+    }
+
+    /**
+     * This {@link ConstructableRegistry} is required for serialization tests. It is expensive to
+     * configure it, so it is null unless {@link #setupConstructableRegistry()} has been called by
+     * the test code.
+     */
+    protected ConstructableRegistry registry;
+
+    // An alternative "FRUIT" Map that is also part of FIRST_SERVICE, but based on VirtualMap
+    protected String fruitVirtualLabel;
+    protected VirtualMap fruitVirtualMap;
+
+    // The "STEAM" queue is part of FIRST_SERVICE
+    protected String steamLabel;
+
+    // The "COUNTRY" singleton is part of FIRST_SERVICE
+    protected String countryLabel;
+
+    private static final Map<Integer, StateValueCodec<ProtoBytes>> stateValueCodecs = new ConcurrentHashMap<>();
+
+    protected StateMetadata<ProtoBytes, ProtoBytes> fruitMetadata;
+    protected StateMetadata<ProtoBytes, ProtoBytes> steamMetadata;
+    protected StateMetadata<ProtoBytes, ProtoBytes> countryMetadata;
+
+    /** Sets up the "Fruit" virtual map, label, and metadata. */
+    protected void setupFruitVirtualMap() {
+        fruitVirtualMap = createVirtualMap();
+        fruitMetadata = new StateMetadata<>(
+                FIRST_SERVICE,
+                StateDefinition.keyValue(FRUIT_STATE_ID, FRUIT_STATE_KEY, ProtoBytes.PROTOBUF, ProtoBytes.PROTOBUF));
+    }
+
+    protected void setupSingletonCountry() {
+        countryLabel = computeLabel(FIRST_SERVICE, COUNTRY_STATE_KEY);
+        countryMetadata = new StateMetadata<>(
+                FIRST_SERVICE, StateDefinition.singleton(COUNTRY_STATE_ID, COUNTRY_STATE_KEY, ProtoBytes.PROTOBUF));
+    }
+
+    protected void setupSteamQueue() {
+        steamLabel = computeLabel(FIRST_SERVICE, STEAM_STATE_KEY);
+        steamMetadata = new StateMetadata<>(
+                FIRST_SERVICE, StateDefinition.queue(STEAM_STATE_ID, STEAM_STATE_KEY, ProtoBytes.PROTOBUF));
+    }
+
+    /** Sets up the {@link #registry}, ready to be used for serialization tests */
+    protected void setupConstructableRegistry() {
+        // Unfortunately, we need to configure the ConstructableRegistry for serialization tests
+        try {
+            registry = ConstructableRegistry.getInstance();
+
+            // It may have been configured during some other test, so we reset it
+            registry.reset();
+            ConstructableRegistration.registerAllConstructables();
+        } catch (ConstructableRegistryException ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
+    /** Creates a new arbitrary virtual map */
+    protected VirtualMap createVirtualMap() {
+        final var builder = new MerkleDbDataSourceBuilder(CONFIGURATION, FILE_SYSTEM_MANAGER, 100);
+        return new VirtualMap(builder, CONFIGURATION);
+    }
+
+    private StateValueCodec<ProtoBytes> getStateValueCodec(final int stateId) {
+        return stateValueCodecs.computeIfAbsent(stateId, id -> new StateValueCodec<>(id, ProtoBytes.PROTOBUF));
+    }
+
+    /** A convenience method for adding a singleton state to a virtual map */
+    protected void addSingletonState(VirtualMap map, int stateId, ProtoBytes value) {
+        map.put(
+                getStateKeyForSingleton(stateId),
+                getStateValueForSingleton(stateId, value),
+                getStateValueCodec(stateId));
+    }
+
+    /** A convenience method for adding a singleton state to a virtual map */
+    protected void addSingletonState(VirtualMap map, StateMetadata<ProtoBytes, ProtoBytes> md, ProtoBytes value) {
+        addSingletonState(map, md.stateDefinition().stateId(), value);
+    }
+
+    /** A convenience method for adding a k/v state to a virtual map */
+    protected void addKvState(VirtualMap map, int stateId, ProtoBytes key, ProtoBytes value) {
+        map.put(
+                getStateKeyForKv(stateId, key, ProtoBytes.PROTOBUF),
+                getStateValueForKv(stateId, value),
+                getStateValueCodec(stateId));
+    }
+
+    /** A convenience method for adding a k/v state to a virtual map */
+    protected void addKvState(
+            VirtualMap map, StateMetadata<ProtoBytes, ProtoBytes> md, ProtoBytes key, ProtoBytes value) {
+        addKvState(map, md.stateDefinition().stateId(), key, value);
+    }
+
+    protected ProtoBytes readValueFromFruitVirtualMap(ProtoBytes key) {
+        final Bytes keyBytes = StateUtils.getStateKeyForKv(FRUIT_STATE_ID, key, ProtoBytes.PROTOBUF);
+        final StateValue<ProtoBytes> stateValue = fruitVirtualMap.get(keyBytes, getStateValueCodec(FRUIT_STATE_ID));
+        return stateValue != null ? stateValue.value() : null;
+    }
+
+    /** A convenience method for creating {@link SemanticVersion}. */
+    protected SemanticVersion version(int major, int minor, int patch) {
+        return new SemanticVersion(major, minor, patch, null, null);
+    }
+
+    public static Stream<Arguments> illegalServiceNames() {
+        return TestArgumentUtils.illegalIdentifiers();
+    }
+
+    public static Stream<Arguments> legalServiceNames() {
+        return TestArgumentUtils.legalIdentifiers();
+    }
+
+    @AfterEach
+    void cleanUp() {
+        if (fruitVirtualMap != null && fruitVirtualMap.getReservationCount() > -1) {
+            fruitVirtualMap.release();
+        }
+        MerkleDbTestUtils.assertAllDatabasesClosed();
+    }
+}

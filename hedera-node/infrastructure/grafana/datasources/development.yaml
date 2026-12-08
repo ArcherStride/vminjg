@@ -1,0 +1,7 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+datasources:
+  - name: local-prom
+    access: proxy
+    type: prometheus
+    url: http://172.27.0.4:9090
+    isDefault: true

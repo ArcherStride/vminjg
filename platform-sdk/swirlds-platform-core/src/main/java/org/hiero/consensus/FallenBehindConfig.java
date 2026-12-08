@@ -1,0 +1,17 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.consensus;
+
+import com.swirlds.config.api.ConfigData;
+import com.swirlds.config.api.ConfigProperty;
+import org.hiero.consensus.monitoring.FallenBehindMonitor;
+
+/**
+ * Configuration for the {@link FallenBehindMonitor}.
+ *
+ * @param fallenBehindThreshold                  The fraction of neighbors needed to tell us we have fallen behind
+ *                                               before we initiate a reconnect.
+ */
+@ConfigData("fallen.behind")
+public record FallenBehindConfig(
+        @ConfigProperty(defaultValue = "0.50") double fallenBehindThreshold) {}

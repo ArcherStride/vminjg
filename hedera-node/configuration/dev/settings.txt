@@ -1,0 +1,34 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+                                          #############################
+                                          #    Gossip / Networking    #
+                                          #############################
+
+sync.syncProtocolPermitCount,                  2                            # differs from mainnet
+
+                                          #############################
+                                          #           State           #
+                                          #############################
+
+state.saveStatePeriod,                         30                          # differs from mainnet
+state.mainClassNameOverride,                   com.hedera.services.ServicesMain
+
+                                          #############################
+                                          #          Events           #
+                                          #############################
+
+event.enableEventStreaming,                    false                        # differs from mainnet
+transaction.transactionMaxBytes,               2621440                      # 2.5MB, differs from mainnet
+transaction.maxTransactionBytesPerEvent,       2621440                      # 2.5MB, differs from mainnet
+
+                                          #############################
+                                          #          Metrics          #
+                                          #############################
+
+metrics.csvFileName,                           MainNetStats
+metrics.csvOutputFolder,                       data/stats
+showInternalStats,                             true
+prometheus.endpointEnabled,                    true                        # differs from mainnet
+
+                                          #############################
+                                          #          Security         #
+                                          #############################

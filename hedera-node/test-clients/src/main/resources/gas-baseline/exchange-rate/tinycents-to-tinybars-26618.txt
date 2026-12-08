@@ -1,0 +1,39 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+# parent
+receipt {
+  status: INSUFFICIENT_GAS
+  contractID {
+    contractNum: <masked>
+  }
+}
+transactionID {
+  transactionValidStart {
+    seconds: <masked>
+    nanos: <masked>
+  }
+  accountID {
+    accountNum: <masked>
+  }
+}
+contractCallResult {
+  contractID {
+    contractNum: <masked>
+  }
+  errorMessage: "INSUFFICIENT_GAS"
+  gasUsed: 26618
+}
+transferList {
+  accountAmounts {
+    accountID {
+      accountNum: <masked>
+    }
+    amount: -1889878
+  }
+  accountAmounts {
+    accountID {
+      accountNum: <masked>
+    }
+    amount: 1889878
+  }
+}
+

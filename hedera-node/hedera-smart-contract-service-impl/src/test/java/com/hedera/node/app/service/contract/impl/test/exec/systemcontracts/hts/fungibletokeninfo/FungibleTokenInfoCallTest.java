@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.node.app.service.contract.impl.test.exec.systemcontracts.hts.fungibletokeninfo;
+
+import static com.hedera.hapi.node.base.ResponseCodeEnum.INVALID_TOKEN_ID;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.SUCCESS;
+import static com.hedera.node.app.service.contract.impl.exec.systemcontracts.hts.fungibletokeninfo.address_0x167.FungibleTokenInfoTranslator.FUNGIBLE_TOKEN_INFO;
+import static com.hedera.node.app.service.contract.impl.exec.systemcontracts.hts.fungibletokeninfo.address_0x16c.FungibleTokenInfoTranslator.FUNGIBLE_TOKEN_INFO_16C;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.EXPECTED_FIXED_CUSTOM_FEES;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.EXPECTED_FRACTIONAL_CUSTOM_FEES;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.EXPECTED_KEYLIST_V2;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.EXPECTED_ROYALTY_CUSTOM_FEES;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.EXPECTE_DEFAULT_KEYLIST;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.EXPECTE_KEYLIST;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.FUNGIBLE_EVERYTHING_TOKEN;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.FUNGIBLE_EVERYTHING_TOKEN_16C;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.SENDER_ID;
+import static com.hedera.node.app.service.contract.impl.test.TestHelpers.revertOutputFor;
+import static com.hedera.node.app.service.contract.impl.utils.ConstantUtils.ZERO_ACCOUNT_ID;
+import static com.hedera.node.app.service.contract.impl.utils.ConversionUtils.headlongAddressOf;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.when;
+
+import com.esaulpaugh.headlong.abi.Tuple;
+import com.hedera.node.app.service.contract.impl.exec.systemcontracts.hts.fungibletokeninfo.FungibleTokenInfoCall;
+import com.hedera.node.app.service.contract.impl.test.exec.systemcontracts.common.CallTestBase;
+import com.swirlds.config.api.Configuration;
+import java.util.Collections;
+import org.apache.tuweni.bytes.Bytes;
+import org.hyperledger.besu.evm.frame.MessageFrame;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class FungibleTokenInfoCallTest extends CallTestBase {
+    @Mock
+    private Configuration config;
+
+    @Test
+    void returnsFungibleTokenInfoStatusForPresentToken() {
+        final var expectedLedgerId = com.hedera.pbj.runtime.io.buffer.Bytes.fromHex("01");
+        when(nativeOperations.ledgerId()).thenReturn(expectedLedgerId);
+
+        final var subject = new FungibleTokenInfoCall(
+                gasCalculator,
+                mockEnhancement(),
+                false,
+                FUNGIBLE_EVERYTHING_TOKEN,
+                config,
+                FUNGIBLE_TOKEN_INFO.function());
+
+        final var result = subject.execute().fullResult().result();
+
+        assertEquals(MessageFrame.State.COMPLETED_SUCCESS, result.state());
+        assertEquals(
+                Bytes.wrap(FUNGIBLE_TOKEN_INFO
+                        .getOutputs()
+                        .encode(Tuple.of(
+                                SUCCESS.protoOrdinal(),
+                                Tuple.of(
+                                        Tuple.from(
+                                                Tuple.from(
+                                                        "Fungible Everything Token",
+                                                        "FET",
+                                                        headlongAddressOf(SENDER_ID),
+                                                        "The memo",
+                                                        true,
+                                                        88888888L,
+                                                        true,
+                                                        EXPECTE_KEYLIST.toArray(new Tuple[0]),
+                                                        Tuple.of(100L, headlongAddressOf(SENDER_ID), 200L)),
+                                                7777777L,
+                                                false,
+                                                true,
+                                                true,
+                                                EXPECTED_FIXED_CUSTOM_FEES.toArray(new Tuple[0]),
+                                                EXPECTED_FRACTIONAL_CUSTOM_FEES.toArray(new Tuple[0]),
+                                                EXPECTED_ROYALTY_CUSTOM_FEES.toArray(new Tuple[0]),
+                                                Bytes.wrap(expectedLedgerId.toByteArray())
+                                                        .toString()),
+                                        6)))
+                        .array()),
+                result.output());
+    }
+
+    @Test
+    void returnsFungibleTokenInfoStatusForPresentTokenV2() {
+        final var expectedLedgerId = com.hedera.pbj.runtime.io.buffer.Bytes.fromHex("01");
+        when(nativeOperations.ledgerId()).thenReturn(expectedLedgerId);
+
+        final var subject = new FungibleTokenInfoCall(
+                gasCalculator,
+                mockEnhancement(),
+                false,
+                FUNGIBLE_EVERYTHING_TOKEN_16C,
+                config,
+                FUNGIBLE_TOKEN_INFO_16C.function());
+
+        final var result = subject.execute().fullResult().result();
+
+        assertEquals(MessageFrame.State.COMPLETED_SUCCESS, result.state());
+        assertEquals(
+                Bytes.wrap(FUNGIBLE_TOKEN_INFO_16C
+                        .getOutputs()
+                        .encode(Tuple.of(
+                                SUCCESS.protoOrdinal(),
+                                Tuple.of(
+                                        Tuple.from(
+                                                Tuple.from(
+                                                        "Fungible Everything Token",
+                                                        "FET",
+                                                        headlongAddressOf(SENDER_ID),
+                                                        "The memo",
+                                                        true,
+                                                        88888888L,
+                                                        true,
+                                                        EXPECTED_KEYLIST_V2.toArray(new Tuple[0]),
+                                                        Tuple.of(100L, headlongAddressOf(SENDER_ID), 200L),
+                                                        com.hedera.pbj.runtime.io.buffer.Bytes.wrap("SOLD")
+                                                                .toByteArray()),
+                                                7777777L,
+                                                false,
+                                                true,
+                                                true,
+                                                EXPECTED_FIXED_CUSTOM_FEES.toArray(new Tuple[0]),
+                                                EXPECTED_FRACTIONAL_CUSTOM_FEES.toArray(new Tuple[0]),
+                                                EXPECTED_ROYALTY_CUSTOM_FEES.toArray(new Tuple[0]),
+                                                Bytes.wrap(expectedLedgerId.toByteArray())
+                                                        .toString()),
+                                        6)))
+                        .array()),
+                result.output());
+    }
+
+    @Test
+    void returnsFungibleTokenInfoStatusForMissingToken() {
+        final var expectedLedgerId = com.hedera.pbj.runtime.io.buffer.Bytes.fromHex("01");
+        when(nativeOperations.ledgerId()).thenReturn(expectedLedgerId);
+
+        final var subject = new FungibleTokenInfoCall(
+                gasCalculator, mockEnhancement(), false, null, config, FUNGIBLE_TOKEN_INFO.function());
+
+        final var result = subject.execute().fullResult().result();
+
+        assertEquals(MessageFrame.State.COMPLETED_SUCCESS, result.state());
+        assertEquals(
+                Bytes.wrap(FUNGIBLE_TOKEN_INFO
+                        .getOutputs()
+                        .encode(Tuple.of(
+                                INVALID_TOKEN_ID.protoOrdinal(),
+                                Tuple.of(
+                                        Tuple.from(
+                                                Tuple.from(
+                                                        "",
+                                                        "",
+                                                        headlongAddressOf(ZERO_ACCOUNT_ID),
+                                                        "",
+                                                        false,
+                                                        0L,
+                                                        false,
+                                                        EXPECTE_DEFAULT_KEYLIST.toArray(new Tuple[0]),
+                                                        Tuple.of(0L, headlongAddressOf(ZERO_ACCOUNT_ID), 0L)),
+                                                0L,
+                                                false,
+                                                false,
+                                                false,
+                                                Collections.emptyList().toArray(new Tuple[0]),
+                                                Collections.emptyList().toArray(new Tuple[0]),
+                                                Collections.emptyList().toArray(new Tuple[0]),
+                                                Bytes.wrap(expectedLedgerId.toByteArray())
+                                                        .toString()),
+                                        0)))
+                        .array()),
+                result.output());
+    }
+
+    @Test
+    void returnsFungibleTokenInfoStatusForMissingTokenStaticCall() {
+        final var subject = new FungibleTokenInfoCall(
+                gasCalculator, mockEnhancement(), true, null, config, FUNGIBLE_TOKEN_INFO.function());
+
+        final var result = subject.execute().fullResult().result();
+
+        assertEquals(MessageFrame.State.REVERT, result.state());
+        assertEquals(revertOutputFor(INVALID_TOKEN_ID), result.output());
+    }
+
+    @Test
+    void returnsFungibleTokenInfoStatusForMissingTokenStaticCallV2() {
+        final var subject = new FungibleTokenInfoCall(
+                gasCalculator, mockEnhancement(), true, null, config, FUNGIBLE_TOKEN_INFO_16C.function());
+
+        final var result = subject.execute().fullResult().result();
+
+        assertEquals(MessageFrame.State.REVERT, result.state());
+        assertEquals(revertOutputFor(INVALID_TOKEN_ID), result.output());
+    }
+}

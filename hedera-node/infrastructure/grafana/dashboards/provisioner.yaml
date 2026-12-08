@@ -1,0 +1,10 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+apiVersion: 1
+
+providers:
+  - name: dashboards
+    type: file
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards
+      foldersFromFilesStructure: true

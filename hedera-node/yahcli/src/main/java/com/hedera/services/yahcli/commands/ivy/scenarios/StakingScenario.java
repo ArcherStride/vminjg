@@ -1,0 +1,12 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.services.yahcli.commands.ivy.scenarios;
+
+/**
+ * This scenario validates that every node in the network can be used as an account's stake id.
+ *
+ * <p>It does not (currently) require any persistent state to be set up.
+ */
+public class StakingScenario {
+    // Do we need anything at all?
+}

@@ -1,0 +1,839 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.services.bdd.suites.hip1261;
+
+import static com.hedera.node.app.workflows.prehandle.PreHandleWorkflow.log;
+import static com.hedera.services.bdd.junit.TestTags.ONLY_SUBPROCESS;
+import static com.hedera.services.bdd.junit.TestTags.SIMPLE_FEES;
+import static com.hedera.services.bdd.spec.HapiSpec.hapiTest;
+import static com.hedera.services.bdd.spec.keys.ControlForKey.forKey;
+import static com.hedera.services.bdd.spec.keys.KeyShape.SIMPLE;
+import static com.hedera.services.bdd.spec.keys.KeyShape.listOf;
+import static com.hedera.services.bdd.spec.keys.KeyShape.sigs;
+import static com.hedera.services.bdd.spec.keys.KeyShape.threshOf;
+import static com.hedera.services.bdd.spec.keys.SigControl.OFF;
+import static com.hedera.services.bdd.spec.keys.SigControl.ON;
+import static com.hedera.services.bdd.spec.queries.QueryVerbs.getTxnRecord;
+import static com.hedera.services.bdd.spec.transactions.TxnVerbs.cryptoCreate;
+import static com.hedera.services.bdd.spec.transactions.TxnVerbs.cryptoTransfer;
+import static com.hedera.services.bdd.spec.transactions.token.TokenMovement.movingHbar;
+import static com.hedera.services.bdd.spec.utilops.CustomSpecAssert.allRunFor;
+import static com.hedera.services.bdd.spec.utilops.UtilVerbs.assertionsHold;
+import static com.hedera.services.bdd.spec.utilops.UtilVerbs.newKeyListNamed;
+import static com.hedera.services.bdd.spec.utilops.UtilVerbs.newKeyNamed;
+import static com.hedera.services.bdd.spec.utilops.UtilVerbs.usableTxnIdNamed;
+import static com.hedera.services.bdd.spec.utilops.UtilVerbs.validateChargedAccount;
+import static com.hedera.services.bdd.spec.utilops.UtilVerbs.withOpContext;
+import static com.hedera.services.bdd.suites.HapiSuite.GENESIS;
+import static com.hedera.services.bdd.suites.HapiSuite.ONE_HBAR;
+import static com.hedera.services.bdd.suites.HapiSuite.ONE_HUNDRED_HBARS;
+import static com.hedera.services.bdd.suites.hip1261.utils.FeesChargingUtils.allOnSigControl;
+import static com.hedera.services.bdd.suites.hip1261.utils.FeesChargingUtils.expectedCryptoCreateFullFeeUsd;
+import static com.hedera.services.bdd.suites.hip1261.utils.FeesChargingUtils.signedTxnSizeFor;
+import static com.hedera.services.bdd.suites.hip1261.utils.FeesChargingUtils.thresholdKeyWithPrimitives;
+import static com.hedera.services.bdd.suites.hip1261.utils.FeesChargingUtils.validateChargedUsdWithinWithTxnSize;
+import static com.hedera.services.bdd.suites.hip1261.utils.SimpleFeesScheduleConstantsInUsd.NODE_INCLUDED_BYTES;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.DUPLICATE_TRANSACTION;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.INSUFFICIENT_PAYER_BALANCE;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.INSUFFICIENT_TX_FEE;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.INVALID_ALIAS_KEY;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.INVALID_SIGNATURE;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.INVALID_TRANSACTION_DURATION;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.INVALID_TRANSACTION_START;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.KEY_REQUIRED;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.MEMO_TOO_LONG;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.RECORD_NOT_FOUND;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.TRANSACTION_EXPIRED;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.TRANSACTION_OVERSIZE;
+import static org.hiero.base.utility.CommonUtils.hex;
+import static org.hiero.hapi.support.fees.Extra.KEYS;
+import static org.hiero.hapi.support.fees.Extra.PROCESSING_BYTES;
+import static org.hiero.hapi.support.fees.Extra.SIGNATURES;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.google.protobuf.ByteString;
+import com.hedera.cryptography.libsecp256k1.ContextualLibsecp256k1;
+import com.hedera.cryptography.libsecp256k1.Libsecp256k1;
+import com.hedera.node.app.hapi.utils.MiscCryptoUtils;
+import com.hedera.services.bdd.junit.HapiTest;
+import com.hedera.services.bdd.junit.HapiTestLifecycle;
+import com.hedera.services.bdd.junit.LeakyHapiTest;
+import com.hedera.services.bdd.junit.support.TestLifecycle;
+import com.hedera.services.bdd.spec.keys.KeyShape;
+import com.hedera.services.bdd.spec.keys.SigControl;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
+
+/**
+ * Tests for CryptoCreate simple fees.
+ * Validates that fees are correctly calculated based on:
+ * - Number of signatures (extras beyond included)
+ * - Number of keys (extras beyond included)
+ * - Transaction processing bytes and hook execution inputs
+ */
+@Tag(SIMPLE_FEES)
+@HapiTestLifecycle
+public class CryptoCreateSimpleFeesTest {
+    private static final ContextualLibsecp256k1 LIBSECP256K1 = ContextualLibsecp256k1.getInstance();
+
+    private static final String PAYER = "payer";
+    private static final String ADMIN_KEY = "adminKey";
+    private static final String PAYER_KEY = "payerKey";
+    private static final String VALID_ALIAS_ED25519_KEY = "ValidAliasEd25519Key";
+    private static final String DUPLICATE_TXN_ID = "duplicateTxnId";
+    private static final String NEW_KEY = "newPayerKey";
+    private static final String ECDSA_ALIAS_KEY = "ecdsaAliasKey";
+    private static final String cryptoCreatetxn = "cryptoCreatetxn";
+
+    @BeforeAll
+    static void beforeAll(@NonNull final TestLifecycle testLifecycle) {}
+
+    @Nested
+    @DisplayName("CryptoCreate Simple Fees Positive Test Cases")
+    class CryptoCreateSimpleFeesPositiveTestCases {
+        @HapiTest
+        @DisplayName("CryptoCreate - base fees full charging without extras")
+        Stream<DynamicTest> cryptoCreateWithIncludedSig() {
+            return hapiTest(
+                    cryptoCreate(PAYER).balance(ONE_HUNDRED_HBARS),
+                    cryptoCreate("testAccount")
+                            .payingWith(PAYER)
+                            .signedBy(PAYER)
+                            .via(cryptoCreatetxn),
+                    validateChargedUsdWithinWithTxnSize(
+                            cryptoCreatetxn,
+                            txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                    SIGNATURES, 1L,
+                                    KEYS, 0L,
+                                    PROCESSING_BYTES, (long) txnSize)),
+                            0.1),
+                    validateChargedAccount(cryptoCreatetxn, PAYER));
+        }
+
+        @HapiTest
+        @DisplayName("CryptoCreate - one included signature and one included key - full charging without extras")
+        Stream<DynamicTest> cryptoCreateWithIncludedSigAndKey() {
+            return hapiTest(
+                    newKeyNamed(ADMIN_KEY),
+                    cryptoCreate(PAYER).balance(ONE_HUNDRED_HBARS),
+                    cryptoCreate("testAccount")
+                            .payingWith(PAYER)
+                            .key(ADMIN_KEY)
+                            .signedBy(PAYER)
+                            .via(cryptoCreatetxn),
+                    validateChargedUsdWithinWithTxnSize(
+                            cryptoCreatetxn,
+                            txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                    SIGNATURES, 1L,
+                                    KEYS, 1L,
+                                    PROCESSING_BYTES, (long) txnSize)),
+                            0.1),
+                    validateChargedAccount(cryptoCreatetxn, PAYER));
+        }
+
+        @HapiTest
+        @DisplayName("CryptoCreate - threshold with extra signatures and keys - full charging with extras")
+        Stream<DynamicTest> cryptoCreateThresholdWithExtraSigAndKeys() {
+            // Define a threshold submit key that requires two simple keys signatures
+            KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+            // Create a valid signature with both simple keys signing
+            SigControl validSig = keyShape.signedWith(sigs(ON, ON));
+            return hapiTest(
+                    newKeyNamed(PAYER_KEY).shape(keyShape),
+                    cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                    cryptoCreate("testAccount")
+                            .key(PAYER_KEY)
+                            .sigControl(forKey(PAYER_KEY, validSig))
+                            .payingWith(PAYER)
+                            .signedBy(PAYER)
+                            .via(cryptoCreatetxn),
+                    validateChargedUsdWithinWithTxnSize(
+                            cryptoCreatetxn,
+                            txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                    SIGNATURES, 2L,
+                                    KEYS, 2L,
+                                    PROCESSING_BYTES, (long) txnSize)),
+                            0.1),
+                    validateChargedAccount(cryptoCreatetxn, PAYER));
+        }
+
+        @HapiTest
+        @DisplayName("CryptoCreate - threshold with two extra signatures and keys - full charging with extras")
+        Stream<DynamicTest> cryptoCreateThresholdWithTwoExtraSigAndKeys() {
+            // Define a threshold submit key that requires two simple keys signatures
+            KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE, listOf(2));
+
+            // Create a valid signature with both simple keys signing
+            SigControl validSig = keyShape.signedWith(sigs(ON, OFF, sigs(ON, ON)));
+            return hapiTest(
+                    newKeyNamed(PAYER_KEY).shape(keyShape),
+                    cryptoCreate(PAYER)
+                            .key(PAYER_KEY)
+                            .sigControl(forKey(PAYER_KEY, validSig))
+                            .balance(ONE_HUNDRED_HBARS),
+                    cryptoCreate("testAccount")
+                            .memo("Test")
+                            .key(PAYER_KEY)
+                            .sigControl(forKey(PAYER_KEY, validSig))
+                            .payingWith(PAYER)
+                            .signedBy(PAYER)
+                            .via(cryptoCreatetxn),
+                    validateChargedUsdWithinWithTxnSize(
+                            cryptoCreatetxn,
+                            txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                    SIGNATURES, 3L,
+                                    KEYS, 4L,
+                                    PROCESSING_BYTES, (long) txnSize)),
+                            0.1),
+                    validateChargedAccount(cryptoCreatetxn, PAYER));
+        }
+
+        @HapiTest
+        @DisplayName("CryptoCreate - key list extra signatures and keys - full charging with extras")
+        Stream<DynamicTest> cryptoCreateKeyListExtraSigAndKeys() {
+            return hapiTest(
+                    newKeyNamed("firstKey"),
+                    newKeyNamed("secondKey"),
+                    newKeyListNamed(PAYER_KEY, List.of("firstKey", "secondKey")),
+                    cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                    cryptoCreate("testAccount")
+                            .key(PAYER_KEY)
+                            .payingWith(PAYER)
+                            .signedBy(PAYER)
+                            .via(cryptoCreatetxn),
+                    validateChargedUsdWithinWithTxnSize(
+                            cryptoCreatetxn,
+                            txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                    SIGNATURES, 2L,
+                                    KEYS, 2L,
+                                    PROCESSING_BYTES, (long) txnSize)),
+                            0.1),
+                    validateChargedAccount(cryptoCreatetxn, PAYER));
+        }
+
+        @HapiTest
+        @DisplayName("CryptoCreate with alias - full charging without extras")
+        Stream<DynamicTest> cryptoCreateWithAliasThresholdWithExtraSigAndKeys() {
+            return hapiTest(
+                    newKeyNamed(ECDSA_ALIAS_KEY).shape(KeyShape.SECP256K1),
+                    cryptoCreate(PAYER).balance(ONE_HUNDRED_HBARS),
+                    withOpContext((spec, opLog) -> {
+                        // the ECDSA key from registry
+                        var ecdsaKey = spec.registry().getKey(ECDSA_ALIAS_KEY);
+
+                        // compressed secp2561 public key bytes
+                        final byte[] compressedPubKey =
+                                ecdsaKey.getECDSASecp256K1().toByteArray();
+                        log.info("Compressed ECDSA key length: {}", compressedPubKey.length);
+
+                        final byte[] pubkey = new byte[Libsecp256k1.PUBLIC_KEY_BYTES];
+                        final MemorySegment pubkeySeg = MemorySegment.ofArray(pubkey);
+                        if (LIBSECP256K1.secp256k1EcPubkeyParse(
+                                        pubkeySeg, MemorySegment.ofArray(compressedPubKey), compressedPubKey.length)
+                                != 1) {
+                            throw new IllegalStateException("secp256k1EcPubkeyParse failed");
+                        }
+                        final byte[] uncompressed = new byte[Libsecp256k1.PUBLIC_KEY_BYTES + 1];
+                        final long[] uncompressedLen = new long[] {uncompressed.length};
+                        if (LIBSECP256K1.secp256k1EcPubkeySerialize(
+                                        MemorySegment.ofArray(uncompressed),
+                                        MemorySegment.ofArray(uncompressedLen),
+                                        pubkeySeg,
+                                        Libsecp256k1.SECP256K1_EC_UNCOMPRESSED)
+                                != 1) {
+                            throw new IllegalStateException("secp256k1EcPubkeySerialize failed");
+                        }
+
+                        if (uncompressedLen[0] != 65 || uncompressed[0] != 0x04) {
+                            throw new IllegalStateException("Invalid uncompressed ECDSA public key");
+                        }
+
+                        // compute the EVM address from the uncompressed public key
+                        final byte[] raw = Arrays.copyOfRange(uncompressed, 1, uncompressed.length);
+                        final byte[] hash = MiscCryptoUtils.keccak256DigestOf(raw);
+                        final byte[] evmAddress = Arrays.copyOfRange(hash, 12, 12 + 20);
+                        final ByteString alias = ByteString.copyFrom(evmAddress);
+
+                        log.info("Uncompressed ECDSA length: {}", raw.length);
+                        log.info("EVM alias (20 bytes) hex: 0x{}", hex(evmAddress));
+
+                        final var txn = cryptoCreate("testAccount")
+                                .key(ECDSA_ALIAS_KEY)
+                                .alias(alias)
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .via(cryptoCreatetxn);
+                        allRunFor(spec, txn);
+                    }),
+                    validateChargedUsdWithinWithTxnSize(
+                            cryptoCreatetxn,
+                            txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                    SIGNATURES, 1L,
+                                    KEYS, 1L,
+                                    PROCESSING_BYTES, (long) txnSize)),
+                            0.1),
+                    validateChargedAccount(cryptoCreatetxn, PAYER));
+        }
+
+        @HapiTest
+        @DisplayName(
+                "CryptoCreate signed txn above NODE_INCLUDED_BYTES threshold - full charging with extra PROCESSING_BYTES")
+        final Stream<DynamicTest> cryptoCreateAboveProcessingBytesThresholdFullFeesWithExtrasCharged() {
+            return hapiTest(
+                    newKeyNamed(PAYER_KEY).shape(thresholdKeyWithPrimitives(20)),
+                    cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                    cryptoCreate("largeKeyAccount")
+                            .sigControl(forKey(PAYER_KEY, allOnSigControl(20)))
+                            .key(PAYER_KEY)
+                            .payingWith(PAYER)
+                            .signedBy(PAYER)
+                            .via(cryptoCreatetxn),
+                    assertionsHold((spec, log) -> {
+                        final int txnSize = signedTxnSizeFor(spec, cryptoCreatetxn);
+                        log.info(
+                                "Large-key CryptoCreate signed size: {} bytes (threshold: {})",
+                                txnSize,
+                                NODE_INCLUDED_BYTES);
+                        assertTrue(
+                                txnSize > NODE_INCLUDED_BYTES,
+                                "Expected txn size (" + txnSize + ") to exceed NODE_INCLUDED_BYTES ("
+                                        + NODE_INCLUDED_BYTES + ")");
+                    }),
+                    validateChargedUsdWithinWithTxnSize(
+                            cryptoCreatetxn,
+                            txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                    SIGNATURES, 20L,
+                                    KEYS, 20L,
+                                    PROCESSING_BYTES, (long) txnSize)),
+                            0.1),
+                    validateChargedAccount(cryptoCreatetxn, PAYER));
+        }
+
+        @HapiTest
+        @DisplayName("CryptoCreate very large txn (just below 6KB) - full charging with extra PROCESSING_BYTES")
+        final Stream<DynamicTest> cryptoCreateVeryLargeTxnProcessingBytesFullFeesWithExtrasCharged() {
+            return hapiTest(
+                    newKeyNamed(PAYER_KEY).shape(thresholdKeyWithPrimitives(41)),
+                    cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                    cryptoCreate("veryLargeKeyAccount")
+                            .sigControl(forKey(PAYER_KEY, allOnSigControl(41)))
+                            .key(PAYER_KEY)
+                            .payingWith(PAYER)
+                            .signedBy(PAYER)
+                            .via(cryptoCreatetxn),
+                    assertionsHold((spec, log) -> {
+                        final int txnSize = signedTxnSizeFor(spec, cryptoCreatetxn);
+                        log.info("Very-large CryptoCreate signed size: {} bytes", txnSize);
+                        assertTrue(txnSize < 6_000, "Expected txn size (" + txnSize + ") to not exceed 6000 bytes");
+                    }),
+                    validateChargedUsdWithinWithTxnSize(
+                            cryptoCreatetxn,
+                            txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                    SIGNATURES, 41L,
+                                    KEYS, 41L,
+                                    PROCESSING_BYTES, (long) txnSize)),
+                            0.1),
+                    validateChargedAccount(cryptoCreatetxn, PAYER));
+        }
+    }
+
+    @Nested
+    @DisplayName("CryptoCreate Simple Fees Negative and Corner Test Cases")
+    class CryptoCreateSimpleFeesNegativeAndCornerTestCases {
+        @Nested
+        @DisplayName("CryptoCreate Simple Fees Failures on Ingest")
+        class CryptoCreateSimpleFeesFailuresOnIngest {
+            @HapiTest
+            @DisplayName("CryptoCreate - threshold with extra signatures and keys - invalid signature fails on ingest")
+            Stream<DynamicTest> cryptoCreateThresholdWithExtraSigAndKeysInvalidSignatureFailsOnIngest() {
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+                // Create invalid signature with both simple keys signing
+                SigControl invalidSig = keyShape.signedWith(sigs(ON, OFF));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, invalidSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(INVALID_SIGNATURE),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName(
+                    "CryptoCreate - threshold with two extra signatures and keys - invalid signature fails on ingest")
+            Stream<DynamicTest> cryptoCreateThresholdWithTwoExtraSigAndKeysInvalidSignatureFailsOnIngest() {
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE, listOf(2));
+
+                // Create invalid signature with both simple keys signing
+                SigControl invalidSig = keyShape.signedWith(sigs(ON, OFF, sigs(OFF, OFF)));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        cryptoCreate(PAYER)
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, invalidSig))
+                                .balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, invalidSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(INVALID_SIGNATURE),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate - key list extra signatures and keys - invalid signature fails on ingest")
+            Stream<DynamicTest> cryptoCreateKeyListExtraSigAndKeysInvalidSignatureFailsOnIngest() {
+                return hapiTest(
+                        newKeyNamed("firstKey"),
+                        newKeyNamed("secondKey"),
+                        newKeyListNamed(PAYER_KEY, List.of("firstKey", "secondKey")),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .key(PAYER_KEY)
+                                .payingWith(PAYER)
+                                .signedBy("firstKey")
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(INVALID_SIGNATURE),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate - threshold with empty threshold key - fails on ingest")
+            Stream<DynamicTest> cryptoCreateThresholdWithEmptyThresholdKeyFailsOnIngest() {
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(0, 0);
+
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY),
+                        newKeyNamed(NEW_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .key(NEW_KEY)
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(KEY_REQUIRED),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate - threshold with empty threshold nested key - fails on ingest")
+            Stream<DynamicTest> cryptoCreateThresholdWithEmptyThresholdNestedKeyFailsOnIngest() {
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(3, listOf(0));
+
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY),
+                        newKeyNamed(NEW_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .key(NEW_KEY)
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(KEY_REQUIRED),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate with insufficient txn fee fails on ingest")
+            Stream<DynamicTest> cryptoCreateWithInsufficientTxnFeeFailsOnIngest() {
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+                // Create a valid signature with both simple keys signing
+                SigControl validSig = keyShape.signedWith(sigs(ON, ON));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, validSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .fee(ONE_HBAR / 100000) // fee is too low
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(INSUFFICIENT_TX_FEE),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate - with insufficient payer balance fails on ingest")
+            Stream<DynamicTest> cryptoCreateWithInsufficientPayerBalanceFailsOnIngest() {
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+                // Create a valid signature with both simple keys signing
+                SigControl validSig = keyShape.signedWith(sigs(ON, ON));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HBAR / 100000),
+                        cryptoCreate("testAccount")
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, validSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(INSUFFICIENT_PAYER_BALANCE),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate - with too long memo fails on ingest")
+            Stream<DynamicTest> cryptoCreateWithTooLongMemoFailsOnIngest() {
+                final var LONG_MEMO = "x".repeat(1025); // memo exceeds 1024 bytes limit
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+                // Create a valid signature with both simple keys signing
+                SigControl validSig = keyShape.signedWith(sigs(ON, ON));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .memo(LONG_MEMO)
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, validSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(MEMO_TOO_LONG),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate - expired transaction fails on ingest")
+            Stream<DynamicTest> cryptoCreateExpiredTransactionFailsOnIngest() {
+                final var expiredTxnId = "expiredCreateTopic";
+                final var oneHourPast = -3_600L; // 1 hour before
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+                // Create a valid signature with both simple keys signing
+                SigControl validSig = keyShape.signedWith(sigs(ON, ON));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        usableTxnIdNamed(expiredTxnId)
+                                .modifyValidStart(oneHourPast)
+                                .payerId(PAYER),
+                        cryptoCreate("testAccount")
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, validSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .txnId(expiredTxnId)
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(TRANSACTION_EXPIRED),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate - with too far start time fails on ingest")
+            Stream<DynamicTest> cryptoCreateWithTooFarStartTimeFailsOnIngest() {
+                final var expiredTxnId = "expiredCreateTopic";
+                final var oneHourPast = 3_600L; // 1 hour later
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+                // Create a valid signature with both simple keys signing
+                SigControl validSig = keyShape.signedWith(sigs(ON, ON));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        usableTxnIdNamed(expiredTxnId)
+                                .modifyValidStart(oneHourPast)
+                                .payerId(PAYER),
+                        cryptoCreate("testAccount")
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, validSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .txnId(expiredTxnId)
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(INVALID_TRANSACTION_START),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate - with invalid duration time fails on ingest")
+            Stream<DynamicTest> cryptoCreateWithInvalidDurationTimeFailsOnIngest() {
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+                // Create a valid signature with both simple keys signing
+                SigControl validSig = keyShape.signedWith(sigs(ON, ON));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, validSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .validDurationSecs(0) // invalid duration
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(INVALID_TRANSACTION_DURATION),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate - duplicate txn fails on ingest")
+            Stream<DynamicTest> cryptoCreateDuplicateTxnFailsOnIngest() {
+
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+                // Create a valid signature with both simple keys signing
+                SigControl validSig = keyShape.signedWith(sigs(ON, ON));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        // Successful first transaction
+                        cryptoCreate("testAccount").via(cryptoCreatetxn),
+                        // Duplicate transaction
+                        cryptoCreate("testAccountDuplicate")
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, validSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .txnId(cryptoCreatetxn)
+                                .via("cryptoCreateDuplicateTxn")
+                                .hasPrecheck(DUPLICATE_TRANSACTION));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate with ED25519 key and its key alias - fails on ingest")
+            Stream<DynamicTest> cryptoCreateWithED25519AliasAndKeyAliasFailsOnIngest() {
+                return hapiTest(
+                        newKeyNamed(VALID_ALIAS_ED25519_KEY).shape(KeyShape.ED25519),
+                        cryptoCreate(PAYER).balance(ONE_HUNDRED_HBARS),
+                        withOpContext((spec, opLog) -> {
+                            var ed25519Key = spec.registry().getKey(VALID_ALIAS_ED25519_KEY);
+                            final var txn = cryptoCreate("testAccount")
+                                    .key(VALID_ALIAS_ED25519_KEY)
+                                    .alias(ed25519Key.getEd25519())
+                                    .payingWith(PAYER)
+                                    .signedBy(PAYER, VALID_ALIAS_ED25519_KEY)
+                                    .via(cryptoCreatetxn)
+                                    .hasPrecheck(INVALID_ALIAS_KEY);
+                            allRunFor(spec, txn);
+                        }),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate with ED25519 key and no key alias - fails on ingest")
+            Stream<DynamicTest> cryptoCreateWithED25519AliasAndNoKeyFailsOnIngest() {
+                return hapiTest(
+                        newKeyNamed(VALID_ALIAS_ED25519_KEY).shape(KeyShape.ED25519),
+                        cryptoCreate(PAYER).balance(ONE_HUNDRED_HBARS),
+                        withOpContext((spec, opLog) -> {
+                            var ed25519Key = spec.registry().getKey(VALID_ALIAS_ED25519_KEY);
+                            final var txn = cryptoCreate("testAccount")
+                                    .alias(ed25519Key.getEd25519())
+                                    .payingWith(PAYER)
+                                    .signedBy(PAYER, VALID_ALIAS_ED25519_KEY)
+                                    .via(cryptoCreatetxn)
+                                    .hasPrecheck(INVALID_ALIAS_KEY);
+                            allRunFor(spec, txn);
+                        }),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+
+            @HapiTest
+            @DisplayName("CryptoCreate very large txn (just above 6KB) - fails on ingest")
+            final Stream<DynamicTest> cryptoCreateVeryLargeTxnAboveSixKBProcessingBytesFailsOnIngest() {
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(thresholdKeyWithPrimitives(43)),
+                        cryptoCreate(PAYER).key(PAYER_KEY).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("veryLargeKeyAccount")
+                                .sigControl(forKey(PAYER_KEY, allOnSigControl(43)))
+                                .key(PAYER_KEY)
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .via(cryptoCreatetxn)
+                                .hasPrecheck(TRANSACTION_OVERSIZE),
+
+                        // assert no txn record is created
+                        getTxnRecord(cryptoCreatetxn).logged().hasAnswerOnlyPrecheckFrom(RECORD_NOT_FOUND));
+            }
+        }
+
+        @Nested
+        @Tag(ONLY_SUBPROCESS)
+        @DisplayName("CryptoCreate Simple Fees Failures on Handle")
+        class CryptoCreateSimpleFeesFailuresOnHandle {
+            @LeakyHapiTest
+            @DisplayName("CryptoCreate with duplicate transaction fails on handle")
+            Stream<DynamicTest> cryptoCreateWithDuplicateTransactionFailsOnHandlePayerChargedFullFee() {
+                return hapiTest(
+                        cryptoCreate(PAYER).balance(ONE_HUNDRED_HBARS),
+                        cryptoTransfer(movingHbar(ONE_HBAR).between(GENESIS, "3")),
+
+                        // Register a TxnId for the inner txn
+                        usableTxnIdNamed(DUPLICATE_TXN_ID).payerId(PAYER),
+
+                        // Submit duplicate transactions
+                        cryptoCreate("testAccount")
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .balance(0L)
+                                .setNode(4)
+                                .txnId(DUPLICATE_TXN_ID)
+                                .via(cryptoCreatetxn)
+                                .logged(),
+                        cryptoCreate("testAccount")
+                                .payingWith(PAYER)
+                                .signedBy(PAYER)
+                                .txnId(DUPLICATE_TXN_ID)
+                                .balance(0L)
+                                .setNode(3)
+                                .via("cryptoCreateDuplicateTxn")
+                                .hasPrecheck(DUPLICATE_TRANSACTION),
+                        validateChargedUsdWithinWithTxnSize(
+                                cryptoCreatetxn,
+                                txnSize -> expectedCryptoCreateFullFeeUsd(
+                                        Map.of(SIGNATURES, 1L, PROCESSING_BYTES, (long) txnSize)),
+                                0.1),
+                        validateChargedAccount(cryptoCreatetxn, PAYER));
+            }
+        }
+
+        @Nested
+        @DisplayName("Corner Cases for CryptoCreate Simple Fees")
+        class CornerCasesForCryptoCreateSimpleFees {
+            @HapiTest
+            @DisplayName("CryptoCreate - additional not required signature is charged - all verified sigs count")
+            Stream<DynamicTest> cryptoCreateOneAdditionalSigIsCharged() {
+                return hapiTest(
+                        newKeyNamed(ADMIN_KEY),
+                        cryptoCreate(PAYER).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .payingWith(PAYER)
+                                .key(ADMIN_KEY)
+                                .signedBy(PAYER, ADMIN_KEY)
+                                .via(cryptoCreatetxn),
+                        validateChargedUsdWithinWithTxnSize(
+                                cryptoCreatetxn,
+                                txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                        SIGNATURES, 2L,
+                                        KEYS, 1L,
+                                        PROCESSING_BYTES, (long) txnSize)),
+                                0.1),
+                        validateChargedAccount(cryptoCreatetxn, PAYER));
+            }
+
+            @HapiTest
+            @DisplayName(
+                    "CryptoCreate - multiple additional not required signatures are charged - all verified sigs count")
+            Stream<DynamicTest> cryptoCreateMultipleAdditionalSigIsCharged() {
+                return hapiTest(
+                        newKeyNamed(ADMIN_KEY),
+                        newKeyNamed("extraKey1"),
+                        newKeyNamed("extraKey2"),
+                        cryptoCreate(PAYER).balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .payingWith(PAYER)
+                                .key(ADMIN_KEY)
+                                .signedBy(PAYER, ADMIN_KEY, "extraKey1", "extraKey2")
+                                .via(cryptoCreatetxn),
+                        validateChargedUsdWithinWithTxnSize(
+                                cryptoCreatetxn,
+                                txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                        SIGNATURES, 4L,
+                                        KEYS, 1L,
+                                        PROCESSING_BYTES, (long) txnSize)),
+                                0.1),
+                        validateChargedAccount(cryptoCreatetxn, PAYER));
+            }
+
+            @HapiTest
+            @DisplayName(
+                    "CryptoCreate - threshold payer key with multiple additional not required signatures are charged - all verified sigs count")
+            Stream<DynamicTest> cryptoCreateWithThresholdKeyAndMultipleAdditionalSigIsCharged() {
+                // Define a threshold submit key that requires two simple keys signatures
+                KeyShape keyShape = threshOf(2, SIMPLE, SIMPLE);
+
+                // Create a valid signature with both simple keys signing
+                SigControl validSig = keyShape.signedWith(sigs(ON, ON));
+                return hapiTest(
+                        newKeyNamed(PAYER_KEY).shape(keyShape),
+                        newKeyNamed("extraKey1"),
+                        newKeyNamed("extraKey2"),
+                        cryptoCreate(PAYER)
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, validSig))
+                                .balance(ONE_HUNDRED_HBARS),
+                        cryptoCreate("testAccount")
+                                .key(PAYER_KEY)
+                                .sigControl(forKey(PAYER_KEY, validSig))
+                                .payingWith(PAYER)
+                                .signedBy(PAYER_KEY, "extraKey1", "extraKey2")
+                                .via(cryptoCreatetxn),
+                        validateChargedUsdWithinWithTxnSize(
+                                cryptoCreatetxn,
+                                txnSize -> expectedCryptoCreateFullFeeUsd(Map.of(
+                                        SIGNATURES, 4L,
+                                        KEYS, 2L,
+                                        PROCESSING_BYTES, (long) txnSize)),
+                                0.1),
+                        validateChargedAccount(cryptoCreatetxn, PAYER));
+            }
+        }
+    }
+}

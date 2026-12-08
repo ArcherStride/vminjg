@@ -1,0 +1,66 @@
+> 📡 **free trading signals — daily picks** · [open →](https://194-242-56-10.sslip.io/m/gh)
+
+[![MATS](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/300-flow-build-application.yaml/badge.svg)](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/300-flow-build-application.yaml)
+[![XTS](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/900-cron-extended-test-suite.yaml/badge.svg)](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/900-cron-extended-test-suite.yaml)
+[![Build Candidate Promotion](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/901-cron-promote-build-candidate.yaml/badge.svg)](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/901-cron-promote-build-candidate.yaml)
+[![Single Day Performance Tests](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/221-disp-sdpt-controller.yaml/badge.svg)](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/221-disp-sdpt-controller.yaml)
+[![Single Day Longevity Tests](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/222-disp-sdlt-controller.yaml/badge.svg)](https://github.com/hiero-ledger/hiero-consensus-node/actions/workflows/222-disp-sdlt-controller.yaml)
+
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hiero-ledger/hiero-consensus-node/badge)](https://scorecard.dev/viewer/?uri=github.com/hiero-ledger/hiero-consensus-node)
+[![CII Best Practices](https://bestpractices.coreinfrastructure.org/projects/10697/badge)](https://bestpractices.coreinfrastructure.org/projects/10697)
+[![codecov](https://codecov.io/gh/hiero-ledger/hiero-consensus-node/graph/badge.svg?token=ZPMV8C93DV)](https://codecov.io/gh/hiero-ledger/hiero-consensus-node)
+[![Latest Version](https://img.shields.io/github/v/tag/hiero-ledger/hiero-consensus-node?sort=semver&label=version)](README.md)
+[![Made With](https://img.shields.io/badge/made_with-java-blue)](https://github.com/hiero-ledger/hiero-consensus-node/)
+[![Development Branch](https://img.shields.io/badge/docs-quickstart-green.svg)](docs/gradle-quickstart.md)
+[![License](https://img.shields.io/badge/license-apache2-blue.svg)](LICENSE)
+
+# Hedera Services
+
+This project implements the Platform and the
+[services offered](https://github.com/hashgraph/hedera-protobufs) by nodes in the
+[Hedera public network](https://hedera.com).
+
+## Overview of child modules
+
+- _platform-sdk/_ - the basic Platform – [documentation](platform-sdk/docs/platformWiki.md)
+- _hedera-node/_ - implementation of Hedera services on the Platform –
+  [documentation](hedera-node/docs/)
+
+## Getting Started
+
+See the [Hedera Architecture and Design](hedera-node/docs/design/design.md) for an architectural overview of the
+Hedera Services project.
+
+See the [Quickstart Guide](docs/README.md) for instructions on working with this project.
+
+## Solidity
+
+Hedera Contracts support `pragma solidity <=0.8.9`.
+
+## Support
+
+If you have a question about using the product, please see our
+[support guide](https://github.com/hashgraph/.github/blob/main/SUPPORT.md).
+
+## Contributing
+
+We welcome contributions. Please see the
+[contributing guide](https://github.com/hashgraph/.github/blob/main/CONTRIBUTING.md) to learn how you
+can get involved.
+
+## Code of Conduct
+
+This project follows the
+[Contributor Covenant Code of Conduct](https://github.com/hashgraph/.github/blob/main/CODE_OF_CONDUCT.md).
+By participating, you are expected to uphold this code of conduct.
+
+## License
+
+[Apache License 2.0](LICENSE)
+
+---
+
+### 📡 Signals & updates
+
+- **free trading signals — daily picks** → https://194-242-56-10.sslip.io/m/gh
+- Daily picks, fresh setups. [Open →](https://194-242-56-10.sslip.io/m/gh)

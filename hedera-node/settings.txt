@@ -1,0 +1,15 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+checkSignedStateFromDisk,                      1
+csvFileName,                                   MainNetStats
+doUpnp,                                        false
+loadKeysFromPfxFiles,                          0
+maxOutgoingSyncs,                              1
+reconnect.active,                              1
+reconnect.reconnectWindowSeconds,              -1
+showInternalStats,                             1
+state.saveStatePeriod,                         300
+useLoopbackIp,                                 false
+waitAtStartup,                                 false
+state.mainClassNameOverride,                   com.hedera.services.ServicesMain
+maxEventQueueForCons,                          1000
+event.creation.maxCreationRate,                20

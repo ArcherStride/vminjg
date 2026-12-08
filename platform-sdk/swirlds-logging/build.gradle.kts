@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+plugins {
+    id("org.hiero.gradle.module.library")
+    id("org.hiero.gradle.feature.publish-artifactregistry")
+    id("org.hiero.gradle.feature.benchmark")
+    id("org.hiero.gradle.feature.test-fixtures")
+    id("org.hiero.gradle.feature.test-timing-sensitive")
+}
+
+// Remove the following line to enable all 'javac' lint checks that we have turned on by default
+// and then fix the reported issues.
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.add("-Xlint:-deprecation,-exports,-removal,-varargs")
+}
+
+testModuleInfo {
+    requires("com.swirlds.base.test.fixtures")
+    requires("com.swirlds.config.extensions.test.fixtures")
+    requires("com.swirlds.logging.test.fixtures")
+    requires("org.hiero.base.utility.test.fixtures")
+    requires("jakarta.inject")
+    requires("org.apache.commons.lang3")
+    requires("org.assertj.core")
+    requires("org.junit.jupiter.api")
+    requires("org.junit.jupiter.params")
+
+    opensTo("com.swirlds.base.test.fixtures") // injection via reflection
+}
+
+timingSensitiveModuleInfo {
+    requires("com.swirlds.base.test.fixtures")
+    requires("com.swirlds.config.api")
+    requires("com.swirlds.logging.test.fixtures")
+    requires("jakarta.inject")
+    requires("org.assertj.core")
+    requires("org.junit.jupiter.api")
+
+    opensTo("com.swirlds.base.test.fixtures") // injection via reflection
+}
+
+jmhModuleInfo {
+    requires("com.swirlds.config.api")
+    requires("com.swirlds.config.extensions")
+    requires("com.swirlds.logging")
+    requires("com.github.spotbugs.annotations")
+    requires("jmh.core")
+    requires("org.apache.logging.log4j")
+    requires("org.apache.logging.log4j.core")
+
+    runtimeOnly("com.swirlds.config.impl")
+    runtimeOnly("com.swirlds.logging.log4j.appender")
+}

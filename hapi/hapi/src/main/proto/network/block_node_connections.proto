@@ -1,0 +1,275 @@
+/**
+ * # Block Node Connections
+ * A representation of the configuration for connecting to a set of block nodes.
+ *
+ * ### Keywords
+ * The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+ * "SHOULD", "SHOULD NOT", "RECOMMENDED", "MAY", and "OPTIONAL" in this
+ * document are to be interpreted as described in
+ * [RFC2119](https://www.ietf.org/rfc/rfc2119) and clarified in
+ * [RFC8174](https://www.ietf.org/rfc/rfc8174).
+ */
+
+syntax = "proto3";
+
+package com.hedera.hapi.network;
+
+option java_package = "com.hedera.node.internal.network.legacy";
+// <<<pbj.java_package = "com.hedera.node.internal.network">>> This comment is special code for setting PBJ Compiler java package
+option java_multiple_files = true;
+
+import "google/protobuf/wrappers.proto";
+
+/**
+ * A single block node connection configuration.<br/>
+ *
+ * This message provides the necessary details for a consensus node to
+ * establish a connection and stream blocks to a block node.</br>
+ * Each instance of this message represents one block node connection.
+ * Multiple instances may be included in {@link BlockNodeConnectionInfo}.
+ * - Each instance SHALL contain a valid address and port.<br/>
+ * - A consensus node SHALL connect to all listed block nodes.<br/>
+ * - The address MUST be a valid DNS hostname or IP address.<br/>
+ * - The port SHALL be within the valid TCP/UDP port range.<br/>
+ */
+message BlockNodeConfig {
+    /**
+     * The network address of the block node.<br/>
+     * This MAY be an IP address or a DNS hostname.
+     */
+    string address = 1;
+
+    /**
+     * The port of the block node for streaming blocks.<br/>
+     * Valid port range is 1 to 65535.
+     */
+    int32 streaming_port = 2;
+
+    /**
+     * The priority of the block node.<br/>
+     * A lower number indicates a higher priority (e.g., priority 1 is highest).
+     * <p>
+     * This field SHALL be strictly positive.<br/>
+     * Priority MAY be unique, or shared with multiple nodes. Nodes with the same
+     * priority belong to the same priority group.<br/>
+     * In choosing which connections to establish and maintain, the consensus node
+     * SHALL prefer the highest-priority block node(s) over any belonging to
+     * a lower priority group.<br/>
+     * If all nodes in the highest priority group are unresponsive, the consensus
+     * node SHALL connect to a node in the next-highest available priority group.
+     */
+    int32 priority = 3;
+
+    /**
+     * Optional setting that determines the desired maximum size of messages
+     * sent by the consensus node to a block node. Some block items may exceed
+     * this setting, in which case a request may "burst" up to the configured
+     * hard limit.<br/>
+     * If present, this value SHALL override the default.<br/>
+     * This value MUST be smaller than or equal to the configured hard limit.<br/>
+     * This value MUST be strictly positive.
+     */
+    google.protobuf.UInt64Value message_size_soft_limit_bytes = 4;
+
+    /**
+     * Optional setting that determines the absolute maximum size of messages
+     * sent by the consensus node to a block node.<br/>
+     * If present, this value SHALL override the default.<br/>
+     * This value MUST be larger than or equal to the configured soft limit.<br/>
+     * This value MUST be strictly positive.
+     */
+    google.protobuf.UInt64Value message_size_hard_limit_bytes = 5;
+
+    /**
+     * Optional HTTP configuration for the Helidon client.<br />
+     * If present, this configuration SHALL be used to override any default
+     * settings related to setting up the Helidon client to a block node.
+     */
+    HelidonHttpConfig client_http_config = 6;
+
+    /**
+     * Optional gRPC configuration for the Helidon client.<br />
+     * If present, this configuration SHALL be used to override any default
+     * settings related to setting up the Helidon client to a block node.
+     */
+    HelidonGrpcConfig client_grpc_config = 7;
+
+    /**
+     * The port of the block node for accessing the service API.<br/>
+     * Valid port range is 1 to 65535.<br/>
+     * If this field is not present, it SHALL default to `streaming_port`, in which
+     * case a single listener serves both APIs.
+     */
+    google.protobuf.Int32Value service_port = 8;
+
+    /**
+     * Optional TLS configuration for the streaming (publish) API endpoint.<br/>
+     * <p>
+     * If the streaming API has its own endpoint (`service_port` differs from
+     * `streaming_port`), the consensus node SHALL apply these settings when
+     * connecting to `streaming_port`, and SHALL use plaintext if this field is
+     * not present.<br/>
+     * If the streaming and service APIs share one endpoint, see `service_tls` for
+     * how the two declarations are reconciled into the single TLS state that
+     * endpoint has.
+     */
+    BlockNodeTlsConfig streaming_tls = 9;
+
+    /**
+     * Optional TLS configuration for the service API endpoint.<br/>
+     * <p>
+     * If the service API has its own endpoint (`service_port` differs from
+     * `streaming_port`), the consensus node SHALL apply these settings when
+     * connecting to `service_port`, and SHALL use plaintext if this field is not
+     * present.<br/>
+     * If the service API shares the streaming endpoint (`service_port` absent or
+     * equal to `streaming_port`), one listener serves both APIs. It negotiates TLS
+     * before it knows which API is being called, so it has exactly one TLS state,
+     * and `streaming_tls` and `service_tls` SHALL be reconciled as follows:<br/>
+     * - if exactly one of them requires TLS, that configuration SHALL apply to
+     *   both APIs, whether the other was absent or explicitly disabled (the more
+     *   secure option wins);<br/>
+     * - if neither requires TLS, both APIs SHALL use plaintext;<br/>
+     * - if both require TLS, they MUST be identical; a node declaring two
+     *   different TLS configurations for one endpoint SHALL be rejected.
+     */
+    BlockNodeTlsConfig service_tls = 10;
+}
+
+/**
+ * TLS settings for a single block node API endpoint.<br/>
+ *
+ * Each API a consensus node calls on a block node is configured independently, so
+ * TLS MAY be required for one API and not another.
+ * <p>
+ * Only the identity of the block node is verified; the consensus node does not
+ * present a client certificate.
+ */
+message BlockNodeTlsConfig {
+    /**
+     * Whether the consensus node SHALL use TLS when connecting to this endpoint.
+     */
+    bool enabled = 1;
+
+    /**
+     * Optional SHA-384 fingerprint of the certificate presented by this endpoint,
+     * hex-encoded.<br/>
+     * <p>
+     * SHA-384 matches the digest used by `grpc_certificate_hash` on a
+     * `Node`, so a single algorithm describes every certificate in the network.<br/>
+     * The value MUST be 96 hexadecimal characters, and MAY separate octets with
+     * a colon (`:`). Case is not significant.<br/>
+     * The hash SHALL be taken over the DER encoding of the certificate, which is what
+     * `openssl x509 -noout -fingerprint -sha384` reports.<br/>
+     * If present, the consensus node SHALL accept the endpoint's certificate if and
+     * only if the SHA-384 hash of that certificate matches this value; neither the
+     * platform trust store nor hostname verification SHALL be consulted. This permits
+     * the use of self-signed certificates.<br/>
+     * If absent, the endpoint's certificate SHALL be verified against the platform
+     * default trust store, with hostname verification.<br/>
+     * This field MUST NOT be present unless `enabled` is true.
+     */
+    google.protobuf.StringValue certificate_sha384 = 2;
+}
+
+/**
+ * Optional Helidon HTTP/2 configuration for a specific block node connection.
+ * If present, these values SHALL be used to configure the Helidon WebClient for
+ * connecting to the corresponding block node.
+ */
+message HelidonHttpConfig {
+  /**
+   * Timeout for blocking while waiting for window update when window is depleted.
+   * ISO-8601 duration string (e.g., "PT15S").
+   */
+  google.protobuf.StringValue flow_control_block_timeout = 1;
+
+  /**
+   * Configure INITIAL_WINDOW_SIZE setting for new HTTP/2 connections.
+   */
+  google.protobuf.Int32Value initial_window_size = 2;
+
+  /**
+   * Configure initial MAX_FRAME_SIZE setting for new HTTP/2 connections.
+   */
+  google.protobuf.Int32Value max_frame_size = 3;
+
+  /**
+   * Configure initial MAX_HEADER_LIST_SIZE setting for new HTTP/2 connections.
+   */
+  google.protobuf.Int64Value max_header_list_size = 4;
+
+  /**
+   * Name of this HTTP/2 protocol configuration. Default is "h2".
+   */
+  google.protobuf.StringValue name = 5;
+
+  /**
+   * Check healthiness of cached connections with HTTP/2.0 ping frame.
+   */
+  google.protobuf.BoolValue ping = 6;
+
+  /**
+   * Timeout for ping probe used for checking healthiness of cached connections.
+   * ISO-8601 duration string (e.g., "PT0.5S").
+   */
+  google.protobuf.StringValue ping_timeout = 7;
+
+  /**
+   * Prior knowledge of HTTP/2 capabilities of the server.
+   */
+  google.protobuf.BoolValue prior_knowledge = 8;
+}
+
+/**
+ * Optional Helidon gRPC configuration for a specific block node connection.
+ * If present, these values SHALL be used to configure the Helidon gRPC
+ * WebClient for connecting to the corresponding block node.
+ */
+message HelidonGrpcConfig {
+  /**
+   * Whether to continue retrying after a poll wait timeout expired or not. If a read operation timeouts out and this
+   * flag is set to false, the event is logged and the client will retry. Otherwise, an exception is thrown.
+   */
+  google.protobuf.BoolValue abort_poll_time_expired = 1;
+
+  /**
+   * How often to send a heartbeat (HTTP/2 ping) to check if the connection is still alive. This is useful for
+   * long-running, streaming gRPC calls. It is turned off by default but can be enabled by setting the period to a value
+   * greater than 0. ISO-8601 duration string (e.g., "PT0S").
+   */
+  google.protobuf.StringValue heartbeat_period = 2;
+
+  /**
+   * Initial buffer size used to serialize gRPC request payloads. Buffers shall grow according to the payload size, but
+   * setting this initial buffer size to a larger value may improve performance for certain applications.
+   */
+  google.protobuf.Int32Value init_buffer_size = 3;
+
+  /**
+   * Name identifying this client protocol. Defaults to type.
+   */
+  google.protobuf.StringValue name = 4;
+
+  /**
+   * How long to wait for the next HTTP/2 data frame to arrive in underlying stream. Whether this is a fatal error or
+   * not is controlled by abort_poll_time_expired(). ISO-8601 duration string (e.g., "PT10S").
+   */
+  google.protobuf.StringValue poll_wait_time = 5;
+}
+
+/**
+ * Overall connection configuration for block nodes.<br/>
+ *
+ * The BlockNodeConnectionInfo message SHOULD encapsulate all the information needed
+ * for a consensus node to connect to a set of block nodes and stream blocks.
+ */
+message BlockNodeConnectionInfo {
+    /**
+     * A list of block node configurations.<br/>
+     * This field SHALL list all block node configurations
+     * to which the consensus node could connect.
+     * The consensus node MUST connect to at least one block node to stream blocks.
+     */
+    repeated BlockNodeConfig nodes = 1;
+}

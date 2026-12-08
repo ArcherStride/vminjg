@@ -1,0 +1,93 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.consensus.otter.docker.app;
+
+import static com.swirlds.logging.legacy.LogMarker.STARTUP;
+import static org.hiero.otter.fixtures.container.utils.ContainerConstants.CONTAINER_APP_WORKING_DIR;
+
+import io.helidon.webserver.WebServer;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.hiero.consensus.main.model.NodeId;
+import org.hiero.consensus.otter.docker.app.logging.DockerLogConfigBuilder;
+import org.hiero.consensus.otter.docker.app.platform.NodeCommunicationService;
+
+/**
+ * Main entry point for the Consensus Node application. This application provides the
+ * {@link org.hiero.otter.fixtures.container.proto.NodeCommunicationServiceInterface} which runs the consensus node.
+ */
+public class ConsensusNodeMain {
+
+    /**
+     * The name of the marker file to write when the
+     * {@link org.hiero.otter.fixtures.container.proto.NodeCommunicationServiceInterface} is ready to accept requests.
+     */
+    public static final String STARTED_MARKER_FILE_NAME = "consensus-node-started.marker";
+
+    /**
+     * The marker file to write when the {@link org.hiero.otter.fixtures.container.proto.NodeCommunicationServiceInterface}
+     * is ready to accept requests.
+     */
+    public static final Path STARTED_MARKER_FILE =
+            Path.of(CONTAINER_APP_WORKING_DIR).resolve(STARTED_MARKER_FILE_NAME);
+
+    /** Port on which the {@link org.hiero.otter.fixtures.container.proto.NodeCommunicationServiceInterface} listens. */
+    private static final int NODE_COMM_SERVICE_PORT = 8081;
+
+    /** Logger */
+    private static final Logger log = LogManager.getLogger(ConsensusNodeMain.class);
+
+    /**
+     * Main method to start the Consensus Node application.
+     *
+     * @param args command line arguments; expects a single argument representing the node's ID
+     */
+    public static void main(final String[] args) {
+        if (args.length != 1) {
+            throw new IllegalArgumentException("Usage: ConsensusNodeMain <selfId>");
+        }
+        final long id = Long.parseLong(args[0]);
+        final NodeId selfId = NodeId.of(id);
+
+        DockerLogConfigBuilder.configure(Path.of(CONTAINER_APP_WORKING_DIR), selfId);
+
+        final NodeCommunicationService nodeCommunicationService = new NodeCommunicationService(selfId);
+
+        log.info(STARTUP.getMarker(), "Starting ConsensusNodeMain");
+        // Start the consensus node manager gRPC server. It runs on its own threads, which keep the process alive
+        // after this method has returned.
+        final WebServer nodeGrpcServer = GrpcServerFactory.create(NODE_COMM_SERVICE_PORT, nodeCommunicationService);
+        try {
+            nodeGrpcServer.start();
+        } catch (final RuntimeException e) {
+            log.error(STARTUP.getMarker(), "Failed to start the gRPC server for the consensus node manager", e);
+            System.exit(-1);
+        }
+        writeStartedMarkerFile();
+    }
+
+    /**
+     * Writes a marker file to indicate that the service has started and can now accept requests.
+     */
+    private static void writeStartedMarkerFile() {
+        try {
+            if (new File(STARTED_MARKER_FILE.toString()).createNewFile()) {
+                log.info(
+                        STARTUP.getMarker(),
+                        "Node Communication Service marker file written to {}",
+                        STARTED_MARKER_FILE);
+            } else {
+                log.info(
+                        STARTUP.getMarker(),
+                        "Node Communication Service marker file already exists at {}",
+                        STARTED_MARKER_FILE);
+            }
+        } catch (final IOException e) {
+            log.error(STARTUP.getMarker(), "Failed to write Node Communication Service marker file", e);
+            throw new RuntimeException("Failed to write Node Communication Service marker file", e);
+        }
+    }
+}

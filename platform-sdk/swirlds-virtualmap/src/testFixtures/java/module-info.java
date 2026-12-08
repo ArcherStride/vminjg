@@ -1,0 +1,17 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+open module com.swirlds.virtualmap.test.fixtures {
+    exports com.swirlds.virtualmap.test.fixtures;
+    exports com.swirlds.virtualmap.test.fixtures.sync;
+    exports com.swirlds.virtualmap.test.fixtures.datasource;
+
+    requires transitive com.hedera.pbj.runtime;
+    requires transitive com.swirlds.config.api;
+    requires transitive com.swirlds.metrics.api;
+    requires transitive org.hiero.base.crypto;
+    requires com.swirlds.virtualmap;
+    requires org.hiero.consensus.metrics;
+    requires org.hiero.consensus.main.model;
+    requires org.junit.jupiter.api;
+    requires org.mockito;
+}

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.node.app.service.contract.impl.exec.gas;
+
+import static java.util.Objects.requireNonNull;
+
+import edu.umd.cs.findbugs.annotations.NonNull;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+import org.hiero.hapi.fees.FeeScheduleUtils;
+import org.hiero.hapi.support.fees.FeeSchedule;
+
+/**
+ * A component providing the canonical prices in tinycents for each type of transaction dispatch.
+ */
+public class CanonicalDispatchPrices {
+    private final Map<DispatchType, Long> pricesMap = new EnumMap<>(DispatchType.class);
+
+    /**
+     * Constructs a price map from a simple fees schedule, using the base fee of each
+     * service fee definition as the canonical price in tinycents for the matching dispatch type.
+     *
+     * @param feeSchedule the simple fees schedule to look up prices from
+     */
+    public CanonicalDispatchPrices(@NonNull final FeeSchedule feeSchedule) {
+        requireNonNull(feeSchedule);
+        Arrays.stream(DispatchType.class.getEnumConstants()).forEach(dispatchType -> {
+            final var def = FeeScheduleUtils.lookupServiceFee(feeSchedule, dispatchType.functionality());
+            if (def != null) {
+                pricesMap.put(dispatchType, def.baseFee());
+            }
+        });
+    }
+
+    /**
+     * Returns the canonical price of a dispatch in tinycents, according to the assets bundled
+     * in the deployed jar.
+     *
+     * @param dispatchType the type of dispatch
+     * @return the canonical price of the dispatch in tinycents
+     */
+    public long canonicalPriceInTinycents(@NonNull final DispatchType dispatchType) {
+        return Objects.requireNonNull(pricesMap.get(dispatchType));
+    }
+}

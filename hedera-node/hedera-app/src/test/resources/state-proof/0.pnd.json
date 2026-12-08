@@ -1,0 +1,17 @@
+{
+  "blockHash": "V345hVUmqBjgUXFO8KkmQkf77EAGcIVzjDXETX6F/R4=",
+  "previousBlockHash": "bjQLnP+zepicpUTmu3gKLHiQHT+zNzh2hRGjBhevoB0=",
+  "blockTimestamp": {
+    "seconds": "1767744161",
+    "nanos": 615197000
+  },
+  "siblingHashesFromPrevBlockRoot": [{
+    "siblingHash": "bjQLnP+zepicpUTmu3gKLHiQHT+zNzh2hRGjBhevoB0="
+  }, {
+    "siblingHash": "SClQnwlwconuEXdikSFJ7Iq7g6Ks0rvjSpOm2iJ+/ZU="
+  }, {
+    "siblingHash": "YE+hY2z90nNLmg3f/uBfL9+rUVLQD9yk51xsOKYzhiY="
+  }, {
+    "siblingHash": "7Oy2QhhK0Ug+ZzyDrQxsWTl2tEHQcvkKUyPPPL+3AZc="
+  }]
+}

@@ -1,0 +1,109 @@
+{
+  "buckets": [
+    {
+      "name": "A",
+      "burstPeriod": 2,
+      "throttleGroups": [
+        {
+          "operations": [
+            "CryptoTransfer",
+            "CryptoCreate"
+          ],
+          "opsPerSec": 10000
+        },
+        {
+          "operations": [
+            "TokenAssociateToAccount"
+          ],
+          "opsPerSec": 100
+        },
+        {
+          "operations": [
+            "ContractCall",
+            "EthereumTransaction"
+          ],
+          "opsPerSec": 12
+        },
+        {
+          "operations": [
+            "TokenMint"
+          ],
+          "opsPerSec": 3000
+        }
+      ]
+    },
+    {
+      "name": "B",
+      "burstPeriod": 2,
+      "throttleGroups": [
+        {
+          "operations": [
+            "ContractCall"
+          ],
+          "opsPerSec": 10
+        }
+      ]
+    },
+    {
+      "name": "C",
+      "burstPeriod": 3,
+      "throttleGroups": [
+        {
+          "operations": [
+            "CryptoCreate"
+          ],
+          "opsPerSec": 2
+        },
+        {
+          "operations": [
+            "TokenCreate",
+            "TokenAssociateToAccount"
+          ],
+          "opsPerSec": 100
+        }
+      ]
+    },
+    {
+      "name": "D",
+      "burstPeriod": 4,
+      "throttleGroups": [
+        {
+          "operations": [
+            "TransactionGetReceipt"
+          ],
+          "opsPerSec": 10
+        },
+        {
+          "operations": [
+            "GetVersionInfo"
+          ],
+          "opsPerSec": 1
+        }
+      ]
+    },
+    {
+      "name": "E",
+      "burstPeriod": 1,
+      "throttleGroups": [
+        {
+          "operations": [
+            "CryptoGetAccountBalance"
+          ],
+          "opsPerSec": 6
+        }
+      ]
+    },
+    {
+      "name": "F",
+      "burstPeriod": 1,
+      "throttleGroups": [
+        {
+          "operations": [
+            "ContractCallLocal"
+          ],
+          "opsPerSec": 6
+        }
+      ]
+    }
+  ]
+}

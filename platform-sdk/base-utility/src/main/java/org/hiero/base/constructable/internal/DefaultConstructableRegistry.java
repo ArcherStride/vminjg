@@ -1,0 +1,54 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.base.constructable.internal;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.hiero.base.constructable.ClassConstructorPair;
+import org.hiero.base.constructable.ConstructableRegistry;
+import org.hiero.base.constructable.ConstructableRegistryException;
+import org.hiero.base.constructable.ConstructorRegistry;
+import org.hiero.base.constructable.NoArgsConstructor;
+import org.hiero.base.constructable.RuntimeConstructable;
+
+public class DefaultConstructableRegistry implements ConstructableRegistry {
+    private final Map<Class<?>, GenericConstructorRegistry<?>> allRegistries = new ConcurrentHashMap<>();
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T> ConstructorRegistry<T> getRegistry(final Class<T> constructorType) {
+        return (ConstructorRegistry<T>) allRegistries.get(constructorType);
+    }
+
+    @Override
+    public NoArgsConstructor getConstructor(final long classId) {
+        return getOrCreate(NoArgsConstructor.class).getConstructor(classId);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override
+    public <T extends RuntimeConstructable> T createObject(final long classId) {
+        final NoArgsConstructor c = getConstructor(classId);
+        if (c == null) {
+            return null;
+        }
+        return (T) c.get();
+    }
+
+    @Override
+    public void registerConstructable(final ClassConstructorPair pair) throws ConstructableRegistryException {
+        getOrCreate(NoArgsConstructor.class)
+                .registerConstructable(pair.getConstructableClass(), pair.getConstructor()::get);
+    }
+
+    @Override
+    public void reset() {
+        allRegistries.clear();
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> GenericConstructorRegistry<T> getOrCreate(final Class<T> constructor) {
+        return (GenericConstructorRegistry<T>)
+                allRegistries.computeIfAbsent(constructor, GenericConstructorRegistry::new);
+    }
+}

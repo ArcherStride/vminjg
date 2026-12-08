@@ -1,0 +1,6 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+name: yahcliTopic
+topic:
+  adminKey: {wordsLoc: yahcliAdmin.words}
+  autoRenewAccount: yahcliPayer
+  submitKey: {wordsLoc: yahcliSubmit.words}

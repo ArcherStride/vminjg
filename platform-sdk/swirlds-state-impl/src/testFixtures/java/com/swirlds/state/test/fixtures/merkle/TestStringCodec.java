@@ -1,0 +1,71 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.swirlds.state.test.fixtures.merkle;
+
+import com.hedera.pbj.runtime.Codec;
+import com.hedera.pbj.runtime.ParseException;
+import com.hedera.pbj.runtime.io.ReadableSequentialData;
+import com.hedera.pbj.runtime.io.WritableSequentialData;
+import com.hedera.pbj.runtime.io.buffer.RandomAccessData;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+
+/**
+ * This is a test-only class used exclusively by MerkleTestBase.
+ * <strong>This class should not be used elsewhere.</strong>
+ * The use of Codec implementations is not ideal, and we have the protobuf ProtoString as
+ * a replacement.  When time permits this class needs to be removed and all usages replaced
+ * with ProtoString and the ProtoString.PROTOBUF codec.
+ * @deprecated Use ProtoString and ProtoString.PROTOBUF instead of String and this codec.
+ */
+@Deprecated
+@SuppressWarnings("Singleton")
+public class TestStringCodec extends Codec<String> {
+
+    private static final String DEFAULT_VALUE = "";
+
+    private TestStringCodec() {}
+
+    @Override
+    public String getDefaultInstance() {
+        return DEFAULT_VALUE;
+    }
+
+    @NonNull
+    @Override
+    protected String parseImpl(
+            @NonNull ReadableSequentialData input,
+            boolean strictMode,
+            boolean parseUnknownFields,
+            int maxDepth,
+            int maxSize)
+            throws ParseException {
+        Objects.requireNonNull(input);
+        final var len = input.readInt();
+        return len == 0 ? "" : input.readBytes(len).asUtf8String();
+    }
+
+    @Override
+    protected void writeImpl(final @NonNull String value, final @NonNull WritableSequentialData output) {
+        Objects.requireNonNull(value);
+        Objects.requireNonNull(output);
+        final byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        output.writeInt(bytes.length);
+        output.writeBytes(bytes);
+    }
+
+    @Override
+    protected long writeImpl(@NonNull final String item, @NonNull final RandomAccessData output, final long offset)
+            throws IOException {
+        return output.putBytes(offset, toBytes(item));
+    }
+
+    @Override
+    public int measureRecord(@NonNull final String value) {
+        Objects.requireNonNull(value);
+        final byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        return bytes.length + Integer.BYTES;
+    }
+}

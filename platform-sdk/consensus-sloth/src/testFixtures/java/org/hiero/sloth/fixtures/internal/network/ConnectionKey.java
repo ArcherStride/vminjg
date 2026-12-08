@@ -1,0 +1,14 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.sloth.fixtures.internal.network;
+
+import edu.umd.cs.findbugs.annotations.NonNull;
+import org.hiero.consensus.main.model.NodeId;
+
+/**
+ * Represents a key for a connection between two nodes in the topology.
+ *
+ * @param sender the starting node of the connection
+ * @param receiver the ending node of the connection
+ */
+public record ConnectionKey(@NonNull NodeId sender, @NonNull NodeId receiver) {}

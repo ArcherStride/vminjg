@@ -1,0 +1,6 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+crypto.cpuVerifierThreadRatio, 0.75
+crypto.cpuDigestThreadRatio, 0.25
+crypto.cpuVerifierQueueSize, 150
+crypto.cpuDigestQueueSize, 150
+crypto.forceCpu, false

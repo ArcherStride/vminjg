@@ -1,0 +1,16 @@
+// 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.consensus.gossip.config;
+
+import com.swirlds.config.api.ConfigData;
+import com.swirlds.config.api.ConfigProperty;
+
+/**
+ * Configuration values that govern behavior of the protocols that execute between pairs of nodes.
+ *
+ * @param tolerateMismatchedVersion   If true, a node will tolerate peers with a different software version. If false,
+ *                                    connections to peers with different software versions will be severed.
+ */
+@ConfigData("protocol")
+public record ProtocolConfig(
+        @ConfigProperty(defaultValue = "false") boolean tolerateMismatchedVersion) {}

@@ -1,0 +1,880 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.swirlds.merkledb.files.hashmap;
+
+import static com.swirlds.logging.legacy.LogMarker.EXCEPTION;
+import static com.swirlds.logging.legacy.LogMarker.MERKLE_DB;
+import static java.util.Objects.requireNonNull;
+
+import com.hedera.pbj.runtime.io.buffer.BufferedData;
+import com.hedera.pbj.runtime.io.buffer.Bytes;
+import com.swirlds.merkledb.FileStatisticAware;
+import com.swirlds.merkledb.Snapshotable;
+import com.swirlds.merkledb.collections.LongList;
+import com.swirlds.merkledb.collections.LongListDisk;
+import com.swirlds.merkledb.collections.LongListSegment;
+import com.swirlds.merkledb.collections.OffHeapUser;
+import com.swirlds.merkledb.config.MerkleDbConfig;
+import com.swirlds.merkledb.files.DataFileCollection;
+import com.swirlds.merkledb.files.DataFileCollection.LoadedDataCallback;
+import com.swirlds.merkledb.files.DataFileCommon;
+import com.swirlds.merkledb.files.DataFileReader;
+import com.swirlds.merkledb.files.MemoryIndexDiskKeyValueStore;
+import com.swirlds.merkledb.internal.MerkleDbDataSource;
+import com.swirlds.virtualmap.datasource.VirtualLeafBytes;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import edu.umd.cs.findbugs.annotations.Nullable;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.LongSummaryStatistics;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.eclipse.collections.api.tuple.primitive.IntObjectPair;
+import org.eclipse.collections.impl.map.mutable.primitive.IntObjectHashMap;
+import org.hiero.base.concurrent.AbstractTask;
+import org.hiero.base.file.FileSystemManager;
+
+/**
+ * This is a hash map implementation where the bucket index is in RAM and the buckets are on disk.
+ * It maps a VirtualKey to a long value. This allows very large maps with minimal RAM usage and the
+ * best performance profile as by using an in memory index we avoid the need for random disk writes.
+ * Random disk writes are horrible performance wise in our testing.
+ *
+ * <p>This implementation depends on good hashCode() implementation on the keys, if there are too
+ * many hash collisions the performance can get bad.
+ *
+ * <p><b>IMPORTANT: This implementation assumes a single writing thread. There can be multiple
+ * readers while writing is happening.</b>
+ */
+public class HalfDiskHashMap implements AutoCloseable, Snapshotable, FileStatisticAware, OffHeapUser {
+
+    private static final Logger logger = LogManager.getLogger(HalfDiskHashMap.class);
+
+    /** The version number for format of current data files */
+    private static final int METADATA_FILE_FORMAT_VERSION = 1;
+    /** Metadata file name suffix with extension. */
+    private static final String METADATA_FILENAME_SUFFIX = "_metadata.hdhm";
+    /** Bucket index file name suffix with extension */
+    private static final String BUCKET_INDEX_FILENAME_SUFFIX = "_bucket_index.ll";
+    /**
+     * A marker to indicate that a value should be deleted from the map, or that there is
+     * no old value to compare against in putIfEqual/deleteIfEqual
+     */
+    protected static final long INVALID_VALUE = Long.MIN_VALUE;
+
+    /**
+     * The average number of entries per bucket we aim for. When map size grows and
+     * starts to exceed the number of buckets times this average number of entries, the
+     * map is resized by doubling the number of buckets.
+     */
+    private final int goodAverageBucketEntryCount;
+
+    /**
+     * When average number of keys per bucket exceeds PERCENT_START_RESIZE percent of
+     * goodAverageBucketEntryCount, HDHM will be resized to double the number of buckets.
+     */
+    static final int PERCENT_START_RESIZE = 70;
+
+    /**
+     * Long list used for mapping bucketIndex(index into list) to disk location for latest copy of
+     * bucket
+     */
+    private final LongList bucketIndexToBucketLocation;
+    /** DataFileCollection manages the files storing the buckets on disk */
+    private final DataFileCollection fileCollection;
+
+    /**
+     * This is the next power of 2 bigger than minimumBuckets. It needs to be a power of two, so
+     * that we can optimize and avoid the cost of doing a % to find the bucket index from hash code.
+     */
+    private final AtomicInteger numOfBuckets = new AtomicInteger();
+
+    private final AtomicInteger bucketMaskBits = new AtomicInteger(0);
+
+    /** Storage dir */
+    private final Path storeDir;
+    /** The name to use for the files prefix on disk */
+    private final String storeName;
+
+    /** Fork-join pool for HDHM.endWriting() */
+    private final ForkJoinPool flushPool;
+
+    private volatile AbstractTask notifyTask;
+
+    /** Bucket pool used by this HDHM */
+    private final ReusableBucketPool bucketPool;
+    /** Store for session data during a writing transaction */
+    private IntObjectHashMap<List<BucketMutation>> oneTransactionsData = null;
+
+    // Fields related to flushes
+
+    /**
+     * The thread that called startWriting. We use it to check that other writing calls are done on
+     * same thread
+     */
+    private Thread writingThread;
+
+    /**
+     * Construct a new HalfDiskHashMap
+     *
+     * @param config                         MerkleDb config
+     * @param flushPool                      Thread pool to run tasks during flushes. This HDHM doesn't own this pool,
+     *                                       it's managed and closed by the caller, typically a MerkleDb data source
+     * @param fileSystemManager              File system manager to use for resolving file locations
+     * @param initialCapacity                Initial map capacity. This should be more than big enough to avoid too
+     *                                       many key collisions. This capacity is used to calculate the initial number
+     *                                       of key buckets to store key to path entries. This number of buckets will
+     *                                       then grow over time as needed
+     * @param storeDir                       The directory to use for storing data files.
+     * @param storeName                      The name for the data store, this allows more than one data store in a
+     *                                       single directory.
+     * @param legacyStoreName                Base name for the data store. If not null, the store will process
+     *                                       files with this prefix at startup. New files in the store will be prefixed with {@code
+     *                                       storeName}
+     * @param bucketIndex                    The bucket index to use instead of the bucket index file, or null to load
+     *                                       or rebuild the index. If it's null, the index is disk based if
+     *                                       {@link MerkleDbConfig#useDiskIndices()} is set. If it's provided, the store
+     *                                       dir must exist, and if this constructor succeeds, this map owns the bucket
+     *                                       index.
+     * @throws IOException If there was a problem creating or opening a set of data files.
+     */
+    public HalfDiskHashMap(
+            final @NonNull MerkleDbConfig config,
+            final @NonNull ForkJoinPool flushPool,
+            final @NonNull FileSystemManager fileSystemManager,
+            final long initialCapacity,
+            final @NonNull Path storeDir,
+            final String storeName,
+            final String legacyStoreName,
+            final @Nullable LongList bucketIndex)
+            throws IOException {
+        requireNonNull(config);
+        final boolean preferDiskBasedIndex = config.useDiskIndices();
+        this.goodAverageBucketEntryCount = config.goodAverageBucketEntryCount();
+        // Max number of keys is limited by merkleDbConfig.maxNumberOfKeys. Number of buckets is,
+        // on average, goodAverageBucketEntryCount times smaller than the number of keys.
+        // Additionally, HDHM resize is initiated, when avg number of keys per bucket exceeds
+        // PERCENT_START_RESIZE percent of goodAverageBucketEntryCount. Set index capacity to
+        // max number of keys / goodAverageBucketEntryCount / percent, rounded up to the nearest
+        // power of two, since the number of buckets is always a power of two
+        final long bucketIndexCapacity =
+                calculateBucketIndexCapacity(config.maxNumOfKeys(), goodAverageBucketEntryCount);
+        this.storeDir = requireNonNull(storeDir);
+        this.storeName = storeName;
+        Path indexFile = storeDir.resolve(storeName + BUCKET_INDEX_FILENAME_SUFFIX);
+        this.flushPool = requireNonNull(flushPool);
+        // create bucket pool
+        this.bucketPool = new ReusableBucketPool(Bucket::new);
+        // load or create new
+        LoadedDataCallback loadedDataCallback;
+        if (Files.exists(storeDir)) {
+            // load metadata
+            Path metaDataFile = storeDir.resolve(storeName + METADATA_FILENAME_SUFFIX);
+            if (!Files.exists(metaDataFile)) {
+                metaDataFile = storeDir.resolve(legacyStoreName + METADATA_FILENAME_SUFFIX);
+                indexFile = storeDir.resolve(legacyStoreName + BUCKET_INDEX_FILENAME_SUFFIX);
+            }
+            if (Files.exists(metaDataFile)) {
+                try (DataInputStream metaIn = new DataInputStream(Files.newInputStream(metaDataFile))) {
+                    final int fileVersion = metaIn.readInt();
+                    if (fileVersion != METADATA_FILE_FORMAT_VERSION) {
+                        throw new IOException("Tried to read a file with incompatible file format version ["
+                                + fileVersion
+                                + "], expected ["
+                                + METADATA_FILE_FORMAT_VERSION
+                                + "].");
+                    }
+                    metaIn.readInt(); // backwards compatibility, was: minimumBuckets
+                    setNumberOfBuckets(metaIn.readInt());
+                }
+                Files.delete(metaDataFile);
+            } else {
+                logger.error(
+                        EXCEPTION.getMarker(),
+                        "Loading existing set of data files but no metadata file was found in [{}]",
+                        storeDir.toAbsolutePath());
+                throw new IOException("Can not load an existing HalfDiskHashMap from ["
+                        + storeDir.toAbsolutePath()
+                        + "] because metadata file is missing");
+            }
+            // load or rebuild index
+            final boolean forceIndexRebuilding = config.indexRebuildingEnforced();
+            if (bucketIndex != null) {
+                bucketIndexToBucketLocation = bucketIndex;
+                loadedDataCallback = null;
+            } else if (Files.exists(indexFile) && !forceIndexRebuilding) {
+                bucketIndexToBucketLocation = preferDiskBasedIndex
+                        ? new LongListDisk(indexFile, bucketIndexCapacity, config, fileSystemManager)
+                        : new LongListSegment(indexFile, bucketIndexCapacity, config);
+                loadedDataCallback = null;
+            } else {
+                // create new index and setup call back to rebuild
+                bucketIndexToBucketLocation = preferDiskBasedIndex
+                        ? new LongListDisk(bucketIndexCapacity, config, fileSystemManager)
+                        : new LongListSegment(bucketIndexCapacity, config);
+                loadedDataCallback = (dataLocation, bucketData) -> {
+                    final Bucket bucket = bucketPool.getBucket();
+                    bucket.readFrom(bucketData);
+                    bucketIndexToBucketLocation.put(bucket.getBucketIndex(), dataLocation);
+                };
+            }
+            // The bucket index file is no longer needed and should be deleted
+            Files.deleteIfExists(indexFile);
+        } else {
+            // create store dir
+            Files.createDirectories(storeDir);
+            // calculate number of entries we can store in a disk page
+            final int minimumBuckets = (int) (initialCapacity / goodAverageBucketEntryCount);
+            // numOfBuckets is the nearest power of two greater than minimumBuckets with a min of 2
+            setNumberOfBuckets(Math.max(Integer.highestOneBit(minimumBuckets) * 2, 2));
+            // create new index
+            bucketIndexToBucketLocation = preferDiskBasedIndex
+                    ? new LongListDisk(bucketIndexCapacity, config, fileSystemManager)
+                    : new LongListSegment(bucketIndexCapacity, config);
+            // we are new, so no need for a loadedDataCallback
+            loadedDataCallback = null;
+            logger.info(
+                    MERKLE_DB.getMarker(),
+                    "HalfDiskHashMap [{}] created with minimumBuckets={} and numOfBuckets={}",
+                    storeName,
+                    minimumBuckets,
+                    numOfBuckets);
+        }
+        bucketIndexToBucketLocation.updateValidRange(0, numOfBuckets.get() - 1);
+        // create file collection
+        fileCollection = new DataFileCollection(
+                // Need: propagate MerkleDb merkleDbConfig from the database
+                config, storeDir, storeName, legacyStoreName, loadedDataCallback);
+        fileCollection.updateValidKeyRange(0, numOfBuckets.get() - 1);
+        writeMetadata(storeDir);
+    }
+
+    private void writeMetadata(final Path dir) throws IOException {
+        final Path metadataFile = dir.resolve(storeName + METADATA_FILENAME_SUFFIX);
+        // newOutputStream() overrides the file, if it exists, no need to delete explicitly
+        try (DataOutputStream metaOut = new DataOutputStream(Files.newOutputStream(metadataFile))) {
+            metaOut.writeInt(METADATA_FILE_FORMAT_VERSION);
+            metaOut.writeInt(0); // backwards compatibility, was: minimumBuckets
+            metaOut.writeInt(numOfBuckets.get());
+            metaOut.flush();
+        }
+    }
+
+    /**
+     * Removes all stale and unknown keys from this HalfDiskHashMap using leaf information from the
+     * provided store. This method iterates over all key to path entries in this map, gets the paths,
+     * loads leaf records by the paths, and compares to the original keys. If the key from the entry
+     * doesn't match the key from the leaf record, the entry is deleted from this map. If the key
+     * from the entry is outside the given path range, the entry is deleted, too.
+     *
+     * @param firstLeafPath The first leaf path
+     * @param lastLeafPath The last leaf path
+     * @param store Path to KV store to check the keys
+     * @throws IOException If an I/O error occurs
+     */
+    public void repair(final long firstLeafPath, final long lastLeafPath, final MemoryIndexDiskKeyValueStore store)
+            throws IOException {
+        logger.info(
+                MERKLE_DB.getMarker(),
+                "Rebuilding HDHM {}, leaf path range [{},{}]",
+                storeName,
+                firstLeafPath,
+                lastLeafPath);
+        // If no stale bucket entries are found, no need to create a new bucket data file
+        final AtomicBoolean newDataFile = new AtomicBoolean(false);
+        final AtomicLong liveEntries = new AtomicLong(0);
+        final int bucketCount = numOfBuckets.get();
+        final int bucketMask = (1 << bucketMaskBits.get()) - 1;
+        final LongList bucketIndex = bucketIndexToBucketLocation;
+        for (int i = 0; i < bucketCount; i++) {
+            final long bucketId = i;
+            final long bucketDataLocation = bucketIndex.get(bucketId);
+            if (bucketDataLocation <= 0) {
+                continue;
+            }
+            final BufferedData bucketData = fileCollection.readDataItemUsingIndex(bucketIndex, bucketId);
+            if (bucketData == null) {
+                logger.warn("Delete bucket (not found): {}, dataLocation={}", bucketId, bucketDataLocation);
+                bucketIndex.remove(bucketId);
+                continue;
+            }
+            try (ParsedBucket bucket = new ParsedBucket()) {
+                bucket.readFrom(bucketData);
+                final long loadedBucketId = bucket.getBucketIndex();
+                // Check bucket index. It should match bucketId, unless it's an old bucket created before
+                // HDHM was resized
+                if ((loadedBucketId & bucketId) != loadedBucketId) {
+                    logger.warn(MERKLE_DB.getMarker(), "Delete bucket (stale): {}", bucketId);
+                    bucketIndex.remove(bucketId);
+                    continue;
+                }
+                bucket.forEachEntry(entry -> {
+                    final Bytes keyBytes = entry.getKeyBytes();
+                    final long path = entry.getValue();
+                    final int hashCode = entry.getHashCode();
+                    try {
+                        boolean removeKey = true;
+                        if ((path < firstLeafPath) || (path > lastLeafPath)) {
+                            logger.warn(
+                                    MERKLE_DB.getMarker(), "Delete key (path range): key={}, path={}", keyBytes, path);
+                        } else if ((hashCode & loadedBucketId) != loadedBucketId) {
+                            logger.warn(
+                                    MERKLE_DB.getMarker(), "Delete key (hash code): key={}, path={}", keyBytes, path);
+                        } else {
+                            final BufferedData recordBytes = store.get(path);
+                            if (recordBytes == null) {
+                                throw new IOException("Record not found in pathToKeyValue store, path=" + path);
+                            }
+                            final VirtualLeafBytes<?> record = VirtualLeafBytes.parseFrom(recordBytes);
+                            if (!record.keyBytes().equals(keyBytes)) {
+                                logger.warn(
+                                        MERKLE_DB.getMarker(),
+                                        "Delete key (stale): path={}, expected={}, actual={}",
+                                        path,
+                                        record.keyBytes(),
+                                        keyBytes);
+                            } else {
+                                removeKey = false;
+                            }
+                        }
+                        if (removeKey) {
+                            if (newDataFile.compareAndSet(false, true)) {
+                                startWriting();
+                            }
+                            delete(keyBytes);
+                        } else if ((hashCode & bucketMask) == bucketId) {
+                            liveEntries.incrementAndGet();
+                        }
+                    } catch (final Exception e) {
+                        logger.error(
+                                MERKLE_DB.getMarker(),
+                                "Exception while processing bucket entry, bucket={}, key={} path={}",
+                                bucketId,
+                                keyBytes,
+                                path,
+                                e);
+                    }
+                });
+            }
+        }
+        // If a new data file is created, call endWriting()
+        if (newDataFile.get()) {
+            endWriting();
+        }
+        final long expectedEntries = lastLeafPath - firstLeafPath + 1;
+        if (liveEntries.get() != expectedEntries) {
+            throw new IOException(
+                    "HDHM repair failed, expected keys = " + expectedEntries + ", actual = " + liveEntries.get());
+        }
+    }
+
+    /** {@inheritDoc} */
+    public void snapshot(final Path snapshotDirectory) throws IOException {
+        // create snapshot directory if needed
+        Files.createDirectories(snapshotDirectory);
+        // write index to file
+        bucketIndexToBucketLocation.writeToFile(snapshotDirectory.resolve(storeName + BUCKET_INDEX_FILENAME_SUFFIX));
+        snapshotWithoutIndex(snapshotDirectory);
+    }
+
+    /// Same as [#snapshot(Path)], but the bucket index isn't written. To load such a snapshot,
+    /// the bucket index must be provided to the constructor.
+    public void snapshotWithoutIndex(final Path snapshotDirectory) throws IOException {
+        // create snapshot directory if needed
+        Files.createDirectories(snapshotDirectory);
+        // snapshot files
+        fileCollection.snapshot(snapshotDirectory);
+        // write metadata
+        writeMetadata(snapshotDirectory);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public long getOffHeapConsumption() {
+        return bucketIndexToBucketLocation.getOffHeapConsumption();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public LongSummaryStatistics getFilesSizeStatistics() {
+        return fileCollection.getFilesSizeStatistics();
+    }
+
+    /**
+     * Close this HalfDiskHashMap's data files. Once closed this HalfDiskHashMap can not be reused.
+     * You should make sure you call close before system exit otherwise any files being written
+     * might not be in a good state.
+     *
+     * @throws IOException If there was a problem closing the data files.
+     */
+    @Override
+    public void close() throws IOException {
+        // Close the files first, then the index. If done in a different order, there may be
+        // file operations still running, but the index is already closed
+        fileCollection.close();
+        bucketIndexToBucketLocation.close();
+    }
+
+    // =================================================================================================================
+    // Writing API - Single thead safe
+
+    /**
+     * Start a writing session to the map. Each new writing session results in a new data file on
+     * disk, so you should ideally batch up map writes.
+     */
+    public void startWriting() {
+        oneTransactionsData = new IntObjectHashMap<>();
+        writingThread = Thread.currentThread();
+    }
+
+    private List<BucketMutation> findBucketForUpdate(final Bytes keyBytes, final int keyHashCode) {
+        if (keyBytes == null) {
+            throw new IllegalArgumentException("Can not write a null key");
+        }
+        if (oneTransactionsData == null) {
+            throw new IllegalStateException(
+                    "Trying to write to a HalfDiskHashMap when you have not called startWriting().");
+        }
+        if (Thread.currentThread() != writingThread) {
+            throw new IllegalStateException("Tried to write with different thread to startWriting()");
+        }
+        // store key and value in transaction cache
+        final int bucketIndex = computeBucketIndex(keyHashCode);
+        // For most buckets, there will be just one key/path mapping update. Sometimes, two.
+        // A short array list of 2 elements should work fine here. In the worst case, when
+        // there are many updates to a single bucket, the list will be resized
+        return oneTransactionsData.getIfAbsentPut(bucketIndex, () -> new ArrayList<>(2));
+    }
+
+    /**
+     * Put a key/value during the current writing session. The value will not be retrievable until
+     * it is committed in the {@link #endWriting()} call.
+     *
+     * <p>For any given key, this method may be called only once in a single writing session.
+     *
+     * @param keyBytes the key to store the value for
+     * @param value the value to store for given key
+     */
+    public void put(final Bytes keyBytes, final long value) {
+        put(keyBytes, keyBytes.hashCode(), value);
+    }
+
+    void put(final Bytes keyBytes, final int keyHashCode, final long value) {
+        final List<BucketMutation> bucketMutations = findBucketForUpdate(keyBytes, keyHashCode);
+        bucketMutations.add(new BucketMutation(keyBytes, keyHashCode, value));
+    }
+
+    /**
+     * Delete a key entry from the map.
+     *
+     * <p>For any given key, this method may be called only once in a single writing session.
+     *
+     * @param keyBytes The key to delete entry for
+     */
+    public void delete(final Bytes keyBytes) {
+        put(keyBytes, keyBytes.hashCode(), INVALID_VALUE);
+    }
+
+    /**
+     * Delete a key entry from the map, if the current value is equal to the given {@code oldValue}.
+     * If {@code oldValue} is {@link #INVALID_VALUE}, no current value check is performed, and this
+     * method is identical to {@link #delete(Bytes)}.
+     *
+     * <p>For any given key, this method may be called only once in a single writing session.
+     *
+     * @param keyBytes the key to delete the entry for
+     * @param oldValue the value to check the current value against, or {@link #INVALID_VALUE}
+     *                 if no current value check is needed
+     */
+    public void deleteIfEqual(final Bytes keyBytes, final long oldValue) {
+        final int keyHashCode = keyBytes.hashCode();
+        final List<BucketMutation> bucketMutations = findBucketForUpdate(keyBytes, keyHashCode);
+        bucketMutations.add(new BucketMutation(keyBytes, keyHashCode, oldValue, INVALID_VALUE));
+    }
+
+    /**
+     * End current writing session, committing all puts to data store.
+     *
+     * @return Data file reader for the file written
+     */
+    @Nullable
+    public DataFileReader endWriting() {
+        if (Thread.currentThread() != writingThread) {
+            throw new IllegalStateException("Tried calling endWriting with different thread to startWriting()");
+        }
+        final int size = oneTransactionsData.size();
+        if (logger.isDebugEnabled(MERKLE_DB.getMarker())) {
+            logger.debug(
+                    MERKLE_DB.getMarker(),
+                    "Finishing writing to {}, num of changed bins = {}, num of changed keys = {}",
+                    storeName,
+                    size,
+                    oneTransactionsData.stream().mapToLong(List::size).sum());
+        }
+        final DataFileReader dataFileReader;
+        try {
+            if (size > 0) {
+                fileCollection.startWriting();
+                notifyTask = new NotifyTask(flushPool, size);
+                final SubmitBucketTask submitTask = new SubmitBucketTask(flushPool, notifyTask);
+                submitTask.send();
+                // Check if the flushing pool is still alive or not. The goal is to make sure
+                // the current thread doesn't get stuck in notifyTask.get() waiting for all bucket
+                // tasks to complete, but they cannot complete because the pool is already down.
+                // The following scenarios are possible:
+                // 1. flushPool is already shut down. notifyTask.get() is not called. No data is
+                // written to the new file, but the data source is closing , and all data files
+                // will be deleted shortly anyway
+                // 2. flushPool is alive. notifyTask is set above, it will be canceled in
+                // cancelWriting(), if the data source is closed
+                if (flushPool.isShutdown()) {
+                    logger.warn(
+                            MERKLE_DB.getMarker(),
+                            "Failed to finish writing to HDHM, the flushing pool has been closed. This may happen if the data source is closed in a different thread");
+                } else {
+                    notifyTask.get();
+                }
+                // close files session
+                dataFileReader = fileCollection.endWriting();
+                logger.info(
+                        MERKLE_DB.getMarker(),
+                        "Finished writing to {}, newFile={}, numOfFiles={}, minimumValidKey={}, maximumValidKey={}",
+                        storeName,
+                        dataFileReader.getIndex(),
+                        fileCollection.getNumOfFiles(),
+                        0,
+                        numOfBuckets.get() - 1);
+            } else {
+                dataFileReader = null;
+            }
+            writeMetadata(storeDir);
+        } catch (final Exception z) {
+            throw new RuntimeException("Exception in HDHM.endWriting()", z);
+        } finally {
+            writingThread = null;
+            oneTransactionsData = null;
+            notifyTask = null;
+        }
+        return dataFileReader;
+    }
+
+    /**
+     * If this HDHM is writing data in {@link #endWriting()} in a parallel thread, the writing
+     * is canceled. That thread is made sure to not stuck waiting for writing to complete. If
+     * there is no active writing, this method does nothing.
+     *
+     * <p>The method should be called only after the flushing pool is requested to shut down.
+     * This is what {@link MerkleDbDataSource#close()} does.
+     */
+    public void cancelWriting() {
+        // This method is expected to be called only after the flushing pool has been
+        // requested to shut down
+        assert flushPool.isShutdown();
+        // Use a local var, since notifyTask field may be changed by a different thread
+        final AbstractTask t = notifyTask;
+        if (t != null) {
+            t.cancel(true);
+        }
+    }
+
+    /**
+     * A simple task to submit individual tasks to load, update, and store buckets
+     * according to oneTransactionData. This task doesn't have any dependencies.
+     */
+    private class SubmitBucketTask extends AbstractTask {
+
+        private final AbstractTask notifyTask;
+
+        public SubmitBucketTask(final ForkJoinPool pool, final AbstractTask notifyTask) {
+            super(pool, 1);
+            this.notifyTask = notifyTask;
+        }
+
+        @Override
+        protected boolean onExecute() {
+            for (final IntObjectPair<List<BucketMutation>> pair : oneTransactionsData.keyValuesView()) {
+                final int bucketIndex = pair.getOne();
+                final List<BucketMutation> mutations = pair.getTwo();
+                final BucketTask bucketTask = new BucketTask(getPool(), bucketIndex, mutations, notifyTask);
+                bucketTask.send();
+            }
+            return true;
+        }
+
+        @Override
+        protected void onException(final Throwable t) {
+            logger.error(MERKLE_DB.getMarker(), "Failed to submit bucket tasks", t);
+            notifyTask.completeExceptionally(t);
+        }
+    }
+
+    /**
+     * A task to load a bucket, apply all given updates (bucket mutations), and then
+     * store the updated bucket to the file collection. After the task is complete,
+     * it notifies the given notifyTask using send().
+     */
+    private class BucketTask extends AbstractTask {
+
+        /// Bucket index
+        private final int bucketIndex;
+
+        /// Bucket mutations to apply to the bucket
+        private final List<BucketMutation> keyUpdates;
+
+        /// A task to notify, when bucket processing is complete
+        private final AbstractTask notifyTask;
+
+        BucketTask(
+                final ForkJoinPool pool,
+                final int bucketIndex,
+                final List<BucketMutation> keyUpdates,
+                final AbstractTask notifyTask) {
+            super(pool, 1);
+            this.bucketIndex = bucketIndex;
+            this.keyUpdates = keyUpdates;
+            this.notifyTask = notifyTask;
+        }
+
+        @Override
+        protected boolean onExecute() throws IOException {
+            final BufferedData bucketData =
+                    fileCollection.readDataItemUsingIndex(bucketIndexToBucketLocation, bucketIndex);
+            try (final Bucket bucket = bucketPool.getBucket()) {
+                if (bucketData == null) {
+                    // An empty bucket
+                    bucket.setBucketIndex(bucketIndex);
+                    // Add all entries
+                    assert keyUpdates != null;
+                    for (final BucketMutation m : keyUpdates) {
+                        assert m.oldValue() == INVALID_VALUE;
+                        if (m.value() != INVALID_VALUE) {
+                            bucket.addValue(m.keyBytes(), m.keyHashCode(), m.value());
+                        }
+                    }
+                } else {
+                    // Read from bytes
+                    bucket.readFrom(bucketData);
+                    if ((bucket.getBucketIndex() & bucketIndex) != bucket.getBucketIndex()) {
+                        logger.error(
+                                MERKLE_DB.getMarker(),
+                                "Bucket index integrity check {} != " + bucket.getBucketIndex(),
+                                bucketIndex);
+                        /*
+                           This is a workaround for issue https://github.com/hiero-ledger/hiero-consensus-node/pull/18250,
+                           which caused possible corruption in snapshots.
+                           If the snapshot is corrupted, the code may read a bucket from the file, and the bucket index
+                           may be different from the expected one. In this case, we clear the bucket (as it contains garbage
+                           anyway) and set the correct index.
+                        */
+                        bucket.clear();
+                    }
+                    // Apply all updates
+                    boolean bucketChanged = false;
+                    for (final BucketMutation m : keyUpdates) {
+                        if (bucket.putValue(m.keyBytes(), m.keyHashCode(), m.oldValue(), m.value())) {
+                            bucketChanged = true;
+                        }
+                    }
+                    // Sanitize the bucket only if there have been any updates to it
+                    if (bucketChanged) {
+                        // Clear old bucket entries with wrong hash codes
+                        bucket.sanitize(bucketIndex, bucketMaskBits.get());
+                    }
+                }
+                if (bucket.isEmpty()) {
+                    // bucket is missing or empty, remove it from the index
+                    bucketIndexToBucketLocation.remove(bucketIndex);
+                } else {
+                    // save bucket
+                    final long bucketLocation = fileCollection.storeDataItem(bucket::writeTo, bucket.sizeInBytes());
+                    // update bucketIndexToBucketLocation
+                    bucketIndexToBucketLocation.put(bucketIndex, bucketLocation);
+                }
+                notifyTask.send();
+            }
+            return true;
+        }
+
+        @Override
+        protected void onException(final Throwable t) {
+            logger.error(MERKLE_DB.getMarker(), "Failed to process bucket: {}", bucketIndex, t);
+            notifyTask.completeExceptionally(t);
+        }
+    }
+
+    /**
+     * A no-op task, which is used in {@link #endWriting()} to wait till all buckets
+     * are processed. The task is created right in {@link #endWriting()}, but not started.
+     * All individual bucket tasks notify this task, so when all buckets are processed,
+     * this task is run, and {@link #endWriting()} is unblocked.
+     */
+    private static class NotifyTask extends AbstractTask {
+
+        NotifyTask(final ForkJoinPool pool, final int bucketCount) {
+            super(pool, bucketCount);
+        }
+
+        @Override
+        protected boolean onExecute() {
+            return true;
+        }
+    }
+
+    // =================================================================================================================
+    // Reading API - Multi thead safe
+
+    /**
+     * Get a value from this map
+     *
+     * @param keyBytes the key to get value for
+     * @param notFoundValue the value to return if the key was not found
+     * @return the value retrieved from the map or {notFoundValue} if no value was stored for the
+     *     given key
+     * @throws IOException If there was a problem reading from the map
+     */
+    public long get(final Bytes keyBytes, final long notFoundValue) throws IOException {
+        return get(keyBytes, keyBytes.hashCode(), notFoundValue);
+    }
+
+    public long get(final Bytes keyBytes, final int keyHashCode, final long notFoundValue) throws IOException {
+        if (keyBytes == null) {
+            throw new IllegalArgumentException("Can not get a null key");
+        }
+        final int bucketIndex = computeBucketIndex(keyHashCode);
+        try (Bucket bucket = readBucket(bucketIndex)) {
+            if (bucket != null) {
+                return bucket.findValue(keyHashCode, keyBytes, notFoundValue);
+            }
+        }
+        return notFoundValue;
+    }
+
+    private Bucket readBucket(final int bucketIndex) throws IOException {
+        final BufferedData bucketData = fileCollection.readDataItemUsingIndex(bucketIndexToBucketLocation, bucketIndex);
+        if (bucketData == null) {
+            return null;
+        }
+        final Bucket bucket = bucketPool.getBucket();
+        bucket.readFrom(bucketData);
+        return bucket;
+    }
+
+    // -- Resize --
+
+    /**
+     * Check if this map should be resized, given the new virtual map size.
+     *
+     * @param firstLeafPath The first leaf virtual path
+     * @param lastLeafPath The last leaf virtual path
+     * @return true if the new map size exceeds 70% of the current number of buckets times {@link #goodAverageBucketEntryCount}
+     */
+    public boolean isResizeNeeded(final long firstLeafPath, final long lastLeafPath) {
+        final long currentSize = lastLeafPath - firstLeafPath + 1;
+        return !(currentSize <= (long) numOfBuckets.get() * goodAverageBucketEntryCount * PERCENT_START_RESIZE / 100);
+    }
+
+    /**
+     * Check if this map should be resized, given the new virtual map size. If the new map size
+     * exceeds 70% of the current number of buckets times {@link #goodAverageBucketEntryCount},
+     * the map is resized by doubling the number of buckets.
+     *
+     * @param firstLeafPath The first leaf virtual path
+     * @param lastLeafPath The last leaf virtual path
+     */
+    public void resizeIfNeeded(final long firstLeafPath, final long lastLeafPath) {
+        if (!isResizeNeeded(firstLeafPath, lastLeafPath)) {
+            return;
+        }
+
+        final int oldSize = numOfBuckets.get();
+        final int newSize = oldSize * 2;
+        if (newSize > bucketIndexToBucketLocation.capacity()) {
+            logger.warn(MERKLE_DB.getMarker(), "Bucket index capacity is reached, HDHM is not resized");
+            return;
+        }
+        logger.info(MERKLE_DB.getMarker(), "Resize HDHM {} to {} buckets", storeName, newSize);
+
+        bucketIndexToBucketLocation.updateValidRange(0, newSize - 1);
+        // This straightforward loop works fast enough for now. If in the future it needs to be
+        // even faster, let's consider copying index batches and/or parallel index updates
+        for (int i = 0; i < oldSize; i++) {
+            final long value = bucketIndexToBucketLocation.get(i);
+            if (value != DataFileCommon.NON_EXISTENT_DATA_LOCATION) {
+                bucketIndexToBucketLocation.put(i + oldSize, value);
+            }
+        }
+        fileCollection.updateValidKeyRange(0, newSize - 1);
+
+        setNumberOfBuckets(newSize);
+        logger.info(MERKLE_DB.getMarker(), "Resize HDHM {} to {} buckets done", storeName, newSize);
+    }
+
+    // =================================================================================================================
+    // Debugging Print API
+
+    /** Debug dump stats for this map */
+    public void printStats() {
+        logger.info(MERKLE_DB.getMarker(), """
+                        HalfDiskHashMap Stats {
+                        	numOfBuckets = {}
+                        	goodAverageBucketEntryCount = {}
+                        }""", numOfBuckets, goodAverageBucketEntryCount);
+    }
+
+    public DataFileCollection getFileCollection() {
+        return fileCollection;
+    }
+
+    public LongList getBucketIndexToBucketLocation() {
+        return bucketIndexToBucketLocation;
+    }
+
+    // =================================================================================================================
+    // Private API
+
+    private long calculateBucketIndexCapacity(final long maxNumOfKeys, final int goodAverageBucketEntryCount) {
+        // When the number of buckets reaches PERCENT_START_RESIZE percent, HDHM is doubled. We
+        // need the last resize to cover all keys, i.e. be greater than maxNumOfKeys
+        final long lastResizeStartedAtCount = maxNumOfKeys * 100L / PERCENT_START_RESIZE;
+        return Long.highestOneBit(lastResizeStartedAtCount / goodAverageBucketEntryCount) * 2;
+    }
+
+    /**
+     * Updates the number of buckets and bucket mask bits. The new value must be a power of 2.
+     */
+    private void setNumberOfBuckets(final int newValue) {
+        numOfBuckets.set(newValue);
+        final int trailingZeroes = Integer.numberOfTrailingZeros(newValue);
+        bucketMaskBits.set(trailingZeroes);
+    }
+
+    /**
+     * @return The number of buckets in this map.
+     */
+    public int getNumOfBuckets() {
+        return numOfBuckets.get();
+    }
+
+    /**
+     * Computes which bucket a key with the given hash falls. Depends on the fact the numOfBuckets
+     * is a power of two. Based on same calculation that is used in java HashMap.
+     *
+     * @param keyHash the int hash for key
+     * @return the index of the bucket that key falls in
+     */
+    private int computeBucketIndex(final int keyHash) {
+        return (numOfBuckets.get() - 1) & keyHash;
+    }
+}

@@ -1,0 +1,42 @@
+// 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.services.bdd.junit.hedera.embedded.fakes;
+
+import static java.util.Objects.requireNonNull;
+
+import edu.umd.cs.findbugs.annotations.NonNull;
+import java.time.Instant;
+import org.hiero.base.crypto.Hash;
+import org.hiero.consensus.main.model.ConsensusEvent;
+
+public class FakeConsensusEvent extends FakeEvent implements ConsensusEvent {
+    private final long consensusOrder;
+    private final Instant consensusTimestamp;
+
+    private Hash hash;
+
+    public FakeConsensusEvent(
+            @NonNull final FakeEvent event, final long consensusOrder, @NonNull final Instant consensusTimestamp) {
+        super(event.getCreatorId(), event.getTimeCreated(), event.transaction, event.getBirthRound());
+        this.consensusOrder = consensusOrder;
+        this.consensusTimestamp = requireNonNull(consensusTimestamp);
+        this.hash = event.getHash();
+        event.transaction.setConsensusTimestamp(consensusTimestamp);
+    }
+
+    @NonNull
+    @Override
+    public Hash getHash() {
+        return hash;
+    }
+
+    @Override
+    public long getConsensusOrder() {
+        return consensusOrder;
+    }
+
+    @Override
+    public Instant getConsensusTimestamp() {
+        return consensusTimestamp;
+    }
+}

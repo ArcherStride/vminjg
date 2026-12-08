@@ -1,0 +1,5 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+shard: 0
+realm: 0
+nodes:
+  - { id: 0, accountNum: 3, host: '127.0.0.1', port: 50211 }

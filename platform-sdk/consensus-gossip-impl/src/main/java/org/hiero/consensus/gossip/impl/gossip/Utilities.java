@@ -1,0 +1,84 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.consensus.gossip.impl.gossip;
+
+import static java.util.Objects.requireNonNull;
+import static org.hiero.consensus.crypto.KeyCertPurpose.SIGNING;
+
+import edu.umd.cs.findbugs.annotations.NonNull;
+import java.security.KeyStore;
+import java.security.KeyStoreException;
+import java.security.cert.Certificate;
+import java.util.Collection;
+import java.util.List;
+import org.hiero.base.crypto.CryptoConstants;
+import org.hiero.base.crypto.CryptoUtils;
+import org.hiero.consensus.gossip.impl.network.PeerInfo;
+import org.hiero.consensus.main.model.NodeId;
+import org.hiero.consensus.model.roster.RosterEntryWrapper;
+import org.hiero.consensus.model.roster.RosterWrapper;
+import org.hiero.consensus.model.roster.ServiceEndpointWrapper;
+
+/**
+ * General purpose utilities related to the gossip protocol and peer information.
+ */
+public class Utilities {
+
+    private Utilities() {}
+
+    /**
+     * Create a list of PeerInfos from the roster. The list will contain information about all peers but not us.
+     * Peers without valid gossip certificates are not included.
+     *
+     * @param roster
+     * 		the roster to create the list from
+     * @param selfId
+     * 		our ID
+     * @return a list of PeerInfo
+     */
+    @NonNull
+    public static List<PeerInfo> createPeerInfoList(@NonNull final RosterWrapper roster, @NonNull final NodeId selfId) {
+        requireNonNull(roster);
+        requireNonNull(selfId);
+        return roster.rosterEntries().stream()
+                .filter(entry -> !selfId.equals(entry.nodeId()))
+                // Only include peers with valid gossip certificates
+                // https://github.com/hashgraph/hedera-services/issues/16648
+                .filter(entry -> CryptoUtils.checkCertificate((entry.gossipCaCertificate())))
+                .map(Utilities::toPeerInfo)
+                .toList();
+    }
+
+    /**
+     * Converts single roster entry to PeerInfo, which is more abstract class representing information about possible node connection
+     * @param entry data to convert
+     * @return PeerInfo with extracted hostname, port and certificate for remote host
+     */
+    @NonNull
+    public static PeerInfo toPeerInfo(@NonNull final RosterEntryWrapper entry) {
+        requireNonNull(entry);
+        // Assume that the first ServiceEndpoint describes the external hostname,
+        // which is the same order in which RosterRetriever.buildRoster(AddressBook) lists them.
+        final ServiceEndpointWrapper serviceEndpoint = entry.gossipEndpoint().getFirst();
+        return new PeerInfo(
+                entry.nodeId(), serviceEndpoint.hostName(), serviceEndpoint.port(), entry.gossipCaCertificate());
+    }
+
+    /**
+     * Create a trust store that contains the public keys of all the members in the peer list
+     *
+     * @param peers all the peers in the network
+     * @return a trust store containing the public keys of all the members
+     * @throws KeyStoreException if there is no provider that supports {@link CryptoConstants#KEYSTORE_TYPE}
+     */
+    public static @NonNull KeyStore createPublicKeyStore(@NonNull final Collection<PeerInfo> peers)
+            throws KeyStoreException {
+        requireNonNull(peers);
+        final KeyStore store = CryptoUtils.createEmptyTrustStore();
+        for (final PeerInfo peer : peers) {
+            final Certificate sigCert = peer.signingCertificate();
+            store.setCertificateEntry(SIGNING.storeName(peer.nodeId()), sigCert);
+        }
+        return store;
+    }
+}

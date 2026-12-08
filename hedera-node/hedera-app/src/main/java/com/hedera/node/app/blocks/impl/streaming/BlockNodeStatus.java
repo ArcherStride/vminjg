@@ -1,0 +1,35 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.node.app.blocks.impl.streaming;
+
+/**
+ * Result of a status check for a specific Block Node.
+ *
+ * @param wasReachable true if the Block Node was reachable, else false
+ * @param latencyMicros the duration the status check took to complete, or -1 if unreachable
+ * @param nextExpectedBlock the next block the Block Node wants streamed, or -1 if unreachable
+ */
+public record BlockNodeStatus(boolean wasReachable, long latencyMicros, long nextExpectedBlock) {
+
+    private static final BlockNodeStatus NOT_REACHABLE = new BlockNodeStatus(false, -1L, -1L);
+
+    /**
+     * Convenience method for creating a status of unreachable.
+     *
+     * @return a status marked as unreachable
+     */
+    public static BlockNodeStatus notReachable() {
+        return NOT_REACHABLE;
+    }
+
+    /**
+     * Convenience method for creating a status of reachable.
+     *
+     * @param latencyMicros the latency (in microseconds) the status check took
+     * @param nextExpectedBlock the next block wanted
+     * @return a status marked as reachable
+     */
+    public static BlockNodeStatus reachable(final long latencyMicros, final long nextExpectedBlock) {
+        return new BlockNodeStatus(true, latencyMicros, nextExpectedBlock);
+    }
+}

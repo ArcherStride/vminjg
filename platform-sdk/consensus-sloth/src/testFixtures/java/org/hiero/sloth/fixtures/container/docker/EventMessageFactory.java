@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.sloth.fixtures.container.docker;
+
+import com.swirlds.platform.listeners.PlatformStatusChangeNotification;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import org.hiero.consensus.model.status.PlatformStatus;
+import org.hiero.sloth.fixtures.container.proto.EventMessage;
+import org.hiero.sloth.fixtures.container.proto.LogEntry;
+import org.hiero.sloth.fixtures.container.proto.PlatformStatusChange;
+import org.hiero.sloth.fixtures.internal.ProtobufConverter;
+import org.hiero.sloth.fixtures.logging.StructuredLog;
+
+/**
+ * Utility class for creating {@link EventMessage} instances from various events.
+ */
+public final class EventMessageFactory {
+
+    // Utility class, do not instantiate.
+    private EventMessageFactory() {}
+
+    /**
+     * Creates an {@link EventMessage} representing a platform status change.
+     *
+     * @param notification the notification that contains the new platform status
+     * @return the corresponding {@link EventMessage}
+     */
+    @NonNull
+    public static EventMessage fromPlatformStatusChange(@NonNull final PlatformStatusChangeNotification notification) {
+        final PlatformStatus newStatus = notification.getNewStatus();
+
+        final PlatformStatusChange protoStatusChange =
+                PlatformStatusChange.newBuilder().newStatus(newStatus.name()).build();
+
+        return EventMessage.newBuilder().platformStatusChange(protoStatusChange).build();
+    }
+
+    /**
+     * Creates an {@link EventMessage} carrying a structured log entry.
+     *
+     * @param log the structured log entry
+     * @return the corresponding {@link EventMessage}
+     */
+    @NonNull
+    public static EventMessage fromStructuredLog(@NonNull final StructuredLog log) {
+        final LogEntry logEntry = ProtobufConverter.fromPlatform(log);
+        return EventMessage.newBuilder().logEntry(logEntry).build();
+    }
+}

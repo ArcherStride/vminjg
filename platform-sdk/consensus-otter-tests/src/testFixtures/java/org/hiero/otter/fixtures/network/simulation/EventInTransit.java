@@ -1,0 +1,20 @@
+// 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.otter.fixtures.network.simulation;
+
+import edu.umd.cs.findbugs.annotations.NonNull;
+import java.time.Instant;
+import org.hiero.consensus.main.model.NodeId;
+import org.hiero.consensus.model.event.PlatformEvent;
+
+/**
+ * An event that is in transit between nodes in the network.
+ *
+ * @param event       the event being transmitted
+ * @param sender      the node that sent the event
+ * @param arrivalTime the time the event is scheduled to arrive at its destination
+ */
+public record EventInTransit(
+        @NonNull PlatformEvent event,
+        @NonNull NodeId sender,
+        @NonNull Instant arrivalTime) implements InTransit {}

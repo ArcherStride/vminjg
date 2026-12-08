@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.consensus.hashgraph.impl.consensus;
+
+import com.swirlds.config.api.Configuration;
+import com.swirlds.config.extensions.test.fixtures.TestConfigBuilder;
+import org.hiero.base.utility.test.fixtures.tags.TestComponentTags;
+import org.hiero.consensus.hashgraph.impl.test.fixtures.consensus.ConsensusTestParams;
+import org.hiero.consensus.hashgraph.impl.test.fixtures.consensus.ConsensusTestRunner;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+@DisplayName("Consensus Tests")
+class ConsensusTests {
+
+    /**
+     * Number of iterations in each test. An iteration is to create one graph, and feed it in twice in different
+     * topological orders, and check if they match.
+     */
+    private final int NUM_ITER = 1;
+
+    private static final Configuration CONFIGURATION = new TestConfigBuilder().getOrCreateConfig();
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#orderInvarianceTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Order Invariance Tests")
+    void orderInvarianceTests(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::orderInvarianceTests)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#reconnectSimulation")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Reconnect Simulation")
+    @ParameterizedTest
+    void reconnectSimulation(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::reconnect)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#staleEvent")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Stale Events Tests")
+    @ParameterizedTest
+    void staleEvent(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::stale)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#branchingTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Branching Tests")
+    void branchingTests(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::branchingTests)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#partitionTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Partition Tests")
+    void partitionTests(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::partitionTests)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#subQuorumPartitionTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Sub Quorum Partition Tests")
+    void subQuorumPartitionTests(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::subQuorumPartitionTests)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#cliqueTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Clique Tests")
+    void cliqueTests(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::cliqueTests)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#variableRateTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Variable Rate Tests")
+    void variableRateTests(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::variableRateTests)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#nodeUsesStaleOtherParents")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Node Uses Stale Other Parents")
+    void nodeUsesStaleOtherParents(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::usesStaleOtherParents)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#nodeProvidesStaleOtherParents")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Node Provides Stale Other Parents")
+    void nodeProvidesStaleOtherParents(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::providesStaleOtherParents)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#quorumOfNodesGoDownTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Quorum Of Nodes Go Down Tests")
+    void quorumOfNodesGoDownTests(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::quorumOfNodesGoDown)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#subQuorumOfNodesGoDownTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Sub Quorum Of Nodes Go Down Tests")
+    void subQuorumOfNodesGoDownTests(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::subQuorumOfNodesGoDown)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#orderInvarianceTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Repeated Timestamp Test")
+    void repeatedTimestampTest(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::repeatedTimestampTest)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#ancientEventTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Consensus Receives Ancient Event")
+    void ancientEventTest(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::ancient)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#restartWithEventsParams")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Node restart with events")
+    void fastRestartWithEvents(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::restart)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#nodeRemoveTestParams")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Remove a node from the address book at restart")
+    void nodeRemoveTest(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::removeNode)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#orderInvarianceTests")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Genesis Snapshot Tests")
+    void genesisSnapshotTest(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::genesisSnapshotTest)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+
+    @ParameterizedTest
+    @MethodSource("org.hiero.consensus.hashgraph.impl.consensus.ConsensusTestArgs#threeNetworkTypes")
+    @Tag(TestComponentTags.PLATFORM)
+    @Tag(TestComponentTags.CONSENSUS)
+    @DisplayName("Consensus Freeze Tests")
+    void consensusFreezeTest(final ConsensusTestParams params) {
+        ConsensusTestRunner.create()
+                .setTest(ConsensusTestDefinitions::consensusFreezeTests)
+                .setParams(params)
+                .setConfiguration(CONFIGURATION)
+                .setIterations(NUM_ITER)
+                .run();
+    }
+}

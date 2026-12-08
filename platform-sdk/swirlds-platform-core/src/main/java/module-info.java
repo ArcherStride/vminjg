@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+import com.swirlds.config.api.ConfigurationExtension;
+import com.swirlds.platform.config.PlatformConfigurationExtension;
+import com.swirlds.platform.reconnect.ReconnectModule;
+import org.hiero.consensus.event.creator.EventCreatorModule;
+import org.hiero.consensus.event.intake.EventIntakeModule;
+import org.hiero.consensus.gossip.GossipModule;
+import org.hiero.consensus.hashgraph.HashgraphModule;
+
+/**
+ * The Swirlds public API module used by platform applications.
+ */
+module com.swirlds.platform.core {
+    exports com.swirlds.platform.builder.internal;
+    exports com.swirlds.platform.builder;
+    exports com.swirlds.platform.components.common.output;
+    exports com.swirlds.platform.components;
+    exports com.swirlds.platform.config.internal;
+    exports com.swirlds.platform.config.legacy;
+    exports com.swirlds.platform.config;
+    exports com.swirlds.platform.context;
+    exports com.swirlds.platform.crypto;
+    exports com.swirlds.platform.health.clock;
+    exports com.swirlds.platform.health.entropy;
+    exports com.swirlds.platform.health.filesystem;
+    exports com.swirlds.platform.health;
+    exports com.swirlds.platform.listeners;
+    exports com.swirlds.platform.metrics;
+    exports com.swirlds.platform.reconnect;
+    exports com.swirlds.platform.state.signed;
+    exports com.swirlds.platform.state;
+    exports com.swirlds.platform.system.state.notifications;
+    exports com.swirlds.platform.system.transaction;
+    exports com.swirlds.platform.system;
+    exports com.swirlds.platform.wiring.components;
+    exports com.swirlds.platform;
+    exports org.hiero.consensus;
+
+    /* Targeted Exports to External Libraries */
+    exports com.swirlds.platform.internal to
+            org.hiero.consensus.pcli,
+            com.fasterxml.jackson.core,
+            com.fasterxml.jackson.databind;
+
+    requires transitive com.hedera.node.hapi;
+    requires transitive com.hedera.pbj.runtime;
+    requires transitive com.swirlds.base;
+    requires transitive com.swirlds.common;
+    requires transitive com.swirlds.config.api;
+    requires transitive com.swirlds.metrics.api;
+    requires transitive com.swirlds.state.api;
+    requires transitive com.swirlds.state.impl;
+    requires transitive com.swirlds.virtualmap;
+    requires transitive org.hiero.base.concurrent;
+    requires transitive org.hiero.base.crypto;
+    requires transitive org.hiero.base.utility;
+    requires transitive org.hiero.consensus.adapter.common;
+    requires transitive org.hiero.consensus.adapter;
+    requires transitive org.hiero.consensus.event.creator;
+    requires transitive org.hiero.consensus.event.intake;
+    requires transitive org.hiero.consensus.event.stream;
+    requires transitive org.hiero.consensus.gossip;
+    requires transitive org.hiero.consensus.hashgraph;
+    requires transitive org.hiero.consensus.iss.detection;
+    requires transitive org.hiero.consensus.main.model;
+    requires transitive org.hiero.consensus.main;
+    requires transitive org.hiero.consensus.metrics;
+    requires transitive org.hiero.consensus.model;
+    requires transitive org.hiero.consensus.pces;
+    requires transitive org.hiero.consensus.state;
+    requires transitive org.hiero.consensus.status.monitor;
+    requires transitive org.hiero.consensus.transaction.handling;
+    requires transitive org.hiero.consensus.utility;
+    requires transitive org.hiero.consensus.wiring.framework;
+    requires com.swirlds.config.extensions;
+    requires com.swirlds.logging;
+    requires org.hiero.consensus.fakes;
+    requires org.hiero.consensus.pces.impl;
+    requires org.hiero.consensus.platformstate;
+    requires org.hiero.consensus.reconnect;
+    requires org.hiero.consensus.roster;
+    requires java.scripting;
+    requires jdk.management;
+    requires org.apache.logging.log4j;
+    requires org.bouncycastle.pkix;
+    requires org.bouncycastle.provider;
+    requires static transitive com.github.spotbugs.annotations;
+
+    uses EventCreatorModule;
+    uses EventIntakeModule;
+    uses GossipModule;
+    uses HashgraphModule;
+    uses ReconnectModule;
+
+    provides ConfigurationExtension with
+            PlatformConfigurationExtension;
+}

@@ -1,0 +1,10 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+gossip:
+  randomStringValue: "random"
+  randomIntValue: 42
+other:
+  randomStringValue: "random2"
+  randomIntValue: 43
+a.b:
+    randomStringValue: "random3"
+    randomIntValue: 44

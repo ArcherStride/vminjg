@@ -1,0 +1,52 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.consensus.status.monitor.internal;
+
+import edu.umd.cs.findbugs.annotations.NonNull;
+import edu.umd.cs.findbugs.annotations.Nullable;
+import java.time.Instant;
+import org.hiero.consensus.main.model.QuiescenceCommand;
+import org.hiero.consensus.model.hashgraph.ConsensusRound;
+import org.hiero.consensus.model.status.PlatformStatus;
+import org.hiero.consensus.status.monitor.actions.PlatformStatusAction;
+import org.hiero.consensus.wiring.framework.component.InputWireLabel;
+
+/**
+ * Monitors the platform and updates the platform's status state machine.
+ */
+public interface PlatformMonitor {
+    /**
+     * Inform the state machine that time has elapsed
+     *
+     * @param time the current time
+     * @return the new status after processing the time update, or null if the status did not change
+     */
+    @Nullable
+    @InputWireLabel("evaluate status")
+    PlatformStatus heartbeat(@NonNull Instant time);
+
+    /**
+     * Submit a status action
+     *
+     * @param action the action to submit
+     * @return the new status after processing the action, or null if the status did not change
+     */
+    @Nullable
+    @InputWireLabel("PlatformStatusAction")
+    PlatformStatus submitStatusAction(@NonNull final PlatformStatusAction action);
+
+    /**
+     * Inform the monitor that a round has reached consensus
+     *
+     * @return the new status after processing this information, or null if the status did not change
+     */
+    @Nullable
+    @InputWireLabel("monitor consensus round")
+    PlatformStatus consensusRound(@NonNull final ConsensusRound round);
+
+    /**
+     * Inform the monitor the last requested quiescence command
+     */
+    @InputWireLabel("sets the quiescence command")
+    void quiescenceCommand(@NonNull final QuiescenceCommand command);
+}

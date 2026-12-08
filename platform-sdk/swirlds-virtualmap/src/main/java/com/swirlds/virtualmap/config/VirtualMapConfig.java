@@ -1,0 +1,105 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.swirlds.virtualmap.config;
+
+import static com.swirlds.virtualmap.config.VirtualMapReconnectMode.PULL_TOP_TO_BOTTOM;
+
+import com.swirlds.config.api.ConfigData;
+import com.swirlds.config.api.ConfigProperty;
+import com.swirlds.config.api.validation.annotation.Max;
+import com.swirlds.config.api.validation.annotation.Min;
+import com.swirlds.config.api.validation.annotation.Positive;
+
+/**
+ * Instance-wide config for {@code VirtualMap}.
+ *
+ * @param percentHashThreads
+ * 		Gets the percentage (from 0.0 to 100.0) of available processors to devote to hashing
+ * 		threads. Ignored if an explicit number of threads is given via {@code virtualMap.numHashThreads}.
+ * @param numHashThreads
+ * 		The number of threads to devote to hashing. If not set, defaults to the number of threads implied
+ *      by {@code virtualMap.percentHashThreads} and {@link Runtime#availableProcessors()}.
+ * @param reconnectMode
+ *      Reconnect mode. For the list of accepted values, see {@link VirtualMapReconnectMode}.
+ * @param percentCleanerThreads
+ * 		Gets the percentage (from 0.0 to 100.0) of available processors to devote to cache
+ * 		cleaner threads. Ignored if an explicit number of threads is given via {@code virtualMap.numCleanerThreads}.
+ * @param numCleanerThreads
+ * 		The number of threads to devote to cache cleaning. If not set, defaults to the number of threads implied by
+ *      {@code virtualMap.percentCleanerThreads} and {@link Runtime#availableProcessors()}.
+ * @param copyFlushCandidateThreshold
+ *      Virtual map copy flush threshold, in bytes. If estimated copy size exceeds the threshold,
+ *      and it contains less than {@link #percentFlushGarbageThreshold} redundant data, it will be
+ *      flushed to disk.
+ * @param percentFlushGarbageThreshold
+ *      When estimated copy size exceeds {@link #copyFlushCandidateThreshold}, and ratio of redundant data
+ *      in the copy to estimated copy size exceeds this threshold, in percent, the copy gets garbage collected,
+ *      i.e. all redundant data is purged from it. Then the copy can be merged into the newer copy.
+ * @param familyThrottleThreshold
+ *      Virtual map family throttle threshold. When estimated size of all unreleased copies of the same virtual
+ *      root exceeds this threshold, virtual pipeline starts applying backpressure on creating new root copies.
+ *      If the threshold is set to zero, this backpressure mechanism is not used. If the threshold is set to
+ *      a negative value, {@link #familyThrottlePercent} is used instead.
+ * @param familyThrottlePercent
+ *      Virtual map family throttle threshold, percent of total Java heap. For example, if max heap size is
+ *      -Xmx80g, and familyThrottlePercent is 5.0, the threshold will be set to 4Gb. If both familyThrottlePercent
+ *      and familyThrottleThreshold are set, familyThrottleThreshold is used, and familyThrottlePercent is
+ *      ignored
+ * @param valueParseMaxSizeBytes
+ *      Maximum allowed size for parsing a delimited virtual-map value payload.
+ * @param fullRehashTimeoutMs the number of milliseconds to wait for the full leaf rehash to finish, including
+ *      flushing all new hashes to disk, before it fails with an exception.
+ */
+// spotless:off
+@ConfigData("virtualMap")
+public record VirtualMapConfig(
+        @Min(0) @Max(100) @ConfigProperty(defaultValue = "50.0") double percentHashThreads,
+        @Min(-1) @ConfigProperty(defaultValue = "-1") int numHashThreads,
+        @ConfigProperty(defaultValue = PULL_TOP_TO_BOTTOM) String reconnectMode,
+        @Min(0) @Max(100) @ConfigProperty(defaultValue = "25.0") double percentCleanerThreads,
+        @Min(-1) @ConfigProperty(defaultValue = "-1") int numCleanerThreads,
+        @Min(1) @ConfigProperty(defaultValue = "1200000000") long copyFlushCandidateThreshold,
+        @Positive @Max(100) @ConfigProperty(defaultValue = "50") double percentFlushGarbageThreshold,
+        @Min(-1) @Max(100) @ConfigProperty(defaultValue = "10.0") double familyThrottlePercent,
+        @Min(-1) @ConfigProperty(defaultValue = "-1") long familyThrottleThreshold,
+        @Min(1) @ConfigProperty(defaultValue = "37748736") int valueParseMaxSizeBytes,
+        @Min(0) @ConfigProperty(defaultValue = "600000") int fullRehashTimeoutMs) {
+
+    // spotless:on
+
+    private static final double UNIT_FRACTION_PERCENT = 100.0;
+
+    public int getNumHashThreads() {
+        final int threads = (numHashThreads() == -1)
+                ? (int) (Runtime.getRuntime().availableProcessors() * (percentHashThreads() / UNIT_FRACTION_PERCENT))
+                : numHashThreads();
+
+        return Math.max(1, threads);
+    }
+
+    public int getNumCleanerThreads() {
+        final int numProcessors = Runtime.getRuntime().availableProcessors();
+        final int threads = (numCleanerThreads() == -1)
+                ? (int) (numProcessors * (percentCleanerThreads() / UNIT_FRACTION_PERCENT))
+                : numCleanerThreads();
+
+        return Math.max(1, threads);
+    }
+
+    public long getFamilyThrottleThreshold() {
+        final long threshold = familyThrottleThreshold();
+        if (threshold >= 0) {
+            return threshold;
+        }
+        final double percent = familyThrottlePercent();
+        if (percent > 0) {
+            final long maxHeapSize = Runtime.getRuntime().maxMemory();
+            final long copyFlushThreshold = copyFlushCandidateThreshold();
+            return Math.max(copyFlushThreshold, (long) (maxHeapSize * percent / UNIT_FRACTION_PERCENT));
+        } else if (Math.abs(percent) < 1e-6) {
+            // No threshold
+            return 0;
+        }
+        throw new IllegalArgumentException("Wrong family throttle threshold/percent config");
+    }
+}

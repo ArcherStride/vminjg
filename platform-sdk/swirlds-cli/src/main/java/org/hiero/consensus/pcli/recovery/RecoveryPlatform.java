@@ -1,0 +1,159 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package org.hiero.consensus.pcli.recovery;
+
+import static com.swirlds.platform.crypto.CryptoStatic.initNodeSecurity;
+import static org.hiero.base.concurrent.manager.AdHocThreadManager.getStaticThreadManager;
+
+import com.hedera.hapi.node.state.roster.Roster;
+import com.swirlds.base.utility.AutoCloseableNonThrowing;
+import com.swirlds.common.notification.NotificationEngine;
+import com.swirlds.config.api.Configuration;
+import com.swirlds.platform.context.PlatformContext;
+import com.swirlds.platform.system.Platform;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import java.util.Objects;
+import org.hiero.base.crypto.Signature;
+import org.hiero.consensus.crypto.PlatformSigner;
+import org.hiero.consensus.main.model.KeysAndCerts;
+import org.hiero.consensus.main.model.NodeId;
+import org.hiero.consensus.main.model.QuiescenceCommand;
+import org.hiero.consensus.state.signed.SignedState;
+import org.hiero.consensus.state.signed.SignedStateReference;
+
+/**
+ * A simplified version of the platform to be used during the recovery workflow.
+ */
+public class RecoveryPlatform implements Platform, AutoCloseableNonThrowing {
+
+    private final NodeId selfId;
+    private final Roster roster;
+
+    private final KeysAndCerts keysAndCerts;
+
+    private final SignedStateReference immutableState = new SignedStateReference();
+
+    private final NotificationEngine notificationEngine;
+
+    private final PlatformContext context;
+
+    /**
+     * Create a new recovery platform.
+     *
+     * @param configuration   the node's configuration
+     * @param initialState    the starting signed state
+     * @param selfId          the ID of the node
+     * @param loadSigningKeys whether to load the signing keys, if false then {@link #sign(byte[])} will throw if
+     *                        called
+     */
+    public RecoveryPlatform(
+            @NonNull final Configuration configuration,
+            @NonNull final SignedState initialState,
+            @NonNull final NodeId selfId,
+            final boolean loadSigningKeys) {
+        Objects.requireNonNull(configuration, "configuration must not be null");
+        Objects.requireNonNull(initialState, "initialState must not be null");
+        this.selfId = Objects.requireNonNull(selfId, "selfId must not be null");
+
+        this.roster = initialState.getRoster();
+
+        if (loadSigningKeys) {
+            keysAndCerts = initNodeSecurity(configuration, selfId, roster.rosterEntries());
+        } else {
+            keysAndCerts = null;
+        }
+
+        notificationEngine = NotificationEngine.buildEngine(getStaticThreadManager());
+
+        context = PlatformContext.create(configuration);
+
+        setLatestState(initialState);
+    }
+
+    /**
+     * Set the most recent immutable state.
+     *
+     * @param signedState the most recent signed state
+     */
+    public synchronized void setLatestState(final SignedState signedState) {
+        immutableState.set(signedState, "RecoveryPlatform.setLatestState");
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public Signature sign(final byte[] data) {
+        if (keysAndCerts == null) {
+            throw new UnsupportedOperationException(
+                    "RecoveryPlatform was not loaded with signing keys, this operation is not supported");
+        }
+        return new PlatformSigner(keysAndCerts).sign(data);
+    }
+
+    @Override
+    public void quiescenceCommand(@NonNull final QuiescenceCommand quiescenceCommand) {
+        throw new UnsupportedOperationException("RecoveryPlatform does not support quiescence status changes");
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @NonNull
+    public PlatformContext getContext() {
+        return context;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @NonNull
+    public NotificationEngine getNotificationEngine() {
+        return notificationEngine;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @NonNull
+    public Roster getRoster() {
+        return roster;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @NonNull
+    public NodeId getSelfId() {
+        return selfId;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void close() {
+        immutableState.clear();
+        notificationEngine.shutdown();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void start() {
+        // no-op
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void destroy() {
+        close();
+    }
+}

@@ -1,0 +1,58 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+// SPDX-License-Identifier: Apache-2.0
+package com.hedera.node.app.service.contract.impl.state;
+
+import com.hedera.hapi.node.base.AccountID;
+import com.hedera.hapi.node.base.ContractID;
+import edu.umd.cs.findbugs.annotations.NonNull;
+import org.hyperledger.besu.evm.account.MutableAccount;
+
+/**
+ * A Hedera specialization of a Besu {@link MutableAccount} that provides additional Hedera-specific information.
+ */
+public interface HederaEvmAccount extends MutableAccount {
+    /**
+     * Returns a native Hedera account representation of this account.
+     *
+     * @return the native Hedera account
+     */
+    com.hedera.hapi.node.state.token.Account toNativeAccount();
+
+    /**
+     * Returns whether this account is an ERC-20/ERC-721 facade for a Hedera token.
+     *
+     * @return whether this account is token facade
+     */
+    boolean isTokenFacade();
+
+    /**
+     * Returns whether this account is a regular account.
+     *
+     * @return whether this account is regular account
+     */
+    boolean isRegularAccount();
+
+    /**
+     * Returns whether this account is a facade for a schedule transaction.
+     *
+     * @return whether this account is schedule transaction facade
+     */
+    boolean isScheduleTxnFacade();
+
+    /**
+     * Returns the Hedera account id for this account.
+     *
+     * @return the Hedera account id
+     * @throws IllegalStateException if this account is a token facade
+     */
+    @NonNull
+    AccountID hederaId();
+
+    /**
+     * Returns the Hedera contract id for this account.
+     *
+     * @return the Hedera contract id, including if the account is a token facade
+     */
+    @NonNull
+    ContractID hederaContractId();
+}
