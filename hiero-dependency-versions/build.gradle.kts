@@ -47,7 +47,7 @@ val vertx = "4.5.30"
 val webcompare = "2.1.8"
 
 dependencies.constraints {
-    api("io.netty:netty-codec-http:4.2.17.Final") { because("io.netty.codec.http") }
+    api("io.netty:netty-codec-http:4.2.22.Final") { because("io.netty.codec.http") }
     api("io.helidon.common:helidon-common:$helidon") { because("io.helidon.common") }
     api("io.helidon.webclient:helidon-webclient:$helidon") { because("io.helidon.webclient") }
     api("io.helidon.webclient:helidon-webclient-grpc:$helidon") {
