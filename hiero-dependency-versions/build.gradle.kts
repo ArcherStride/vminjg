@@ -17,7 +17,7 @@ val hederaCryptography = "3.29.1"
 val helidon = "4.5.6"
 val jackson = "2.22.2"
 val junit5 = "6.1.3"
-val log4j = "2.26.0"
+val log4j = "2.26.1"
 val mockito = "5.23.0"
 val pbj = pluginVersions.version("com.hedera.pbj.pbj-compiler")
 
