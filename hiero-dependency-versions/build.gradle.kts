@@ -18,7 +18,7 @@ val helidon = "4.5.6"
 val jackson = "2.22.2"
 val junit5 = "6.1.3"
 val log4j = "2.26.0"
-val mockito = "5.23.0"
+val mockito = "5.25.0"
 val pbj = pluginVersions.version("com.hedera.pbj.pbj-compiler")
 
 // protobuf-java-util 4.36.0 exports a package that is already exported by protobuf-java 4.36.0,
